@@ -254,10 +254,9 @@ void sys_thread_exit(void){
     invoke_syscall(SYSCALL_THREAD_EXIT, IGNORE, IGNORE, IGNORE, IGNORE, IGNORE);
 }
 
-int sys_net_send(void *txpacket, int length)
-{
+int sys_net_send(void *txpacket, int length){
     /* TODO: [p5-task1] call invoke_syscall to implement sys_net_send */
-    return 0;
+    return (int)invoke_syscall(SYSCALL_NET_SEND, (long)txpacket, (long)length, IGNORE, IGNORE, IGNORE);
 }
 
 int sys_net_recv(void *rxbuffer, int pkt_num, int *pkt_lens)

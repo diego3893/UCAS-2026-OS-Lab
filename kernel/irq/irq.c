@@ -9,6 +9,7 @@
 #include <csr.h>
 #include <os/smp.h>
 #include <os/mm.h>
+#include <os/net.h>
 
 handler_t irq_table[IRQC_COUNT];
 handler_t exc_table[EXCC_COUNT];
@@ -57,6 +58,7 @@ void handle_irq_timer(regs_context_t *regs, uint64_t stval, uint64_t scause)
     #endif
 
     check_sleeping();
+    net_poll_tx();
     bios_set_timer(get_ticks()+TIMER_INTERVAL);
     if(current_running->pid!=0 && current_running->ticks_left>1){
         current_running->ticks_left--;

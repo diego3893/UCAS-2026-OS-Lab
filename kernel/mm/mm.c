@@ -409,6 +409,7 @@ static uintptr_t obtain_swap_frame(swap_space_t *space){
     return clock_evict(space);
 }
 
+// 分配新页，或者将换出页放回RAM
 int swap_handle_fault(uintptr_t pgdir, uintptr_t va, uint64_t access){
     if(!swap_ready || pgdir==0 || va>=USER_VA_LIMIT || current_running->pid==0 || pgdir!=current_running->pgdir){
         return -1;

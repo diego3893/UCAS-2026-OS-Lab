@@ -16,12 +16,12 @@
  */
 #define __arch_getb(a)			(*(unsigned char *)(a))
 #define __arch_getw(a)			(*(unsigned short *)(a))
-#define __arch_getl(a)			(*(unsigned int *)(a))
+#define __arch_getl(a) 			(*(const volatile unsigned int *)(a))
 #define __arch_getq(a)			(*(unsigned long long *)(a))
 
 #define __arch_putb(v, a)		(*(unsigned char *)(a) = (v))
 #define __arch_putw(v, a)		(*(unsigned short *)(a) = (v))
-#define __arch_putl(v, a)		(*(unsigned int *)(a) = (v))
+#define __arch_putl(v, a) 		(*(volatile unsigned int *)(a) = (v))
 #define __arch_putq(v, a)		(*(unsigned long long *)(a) = (v))
 
 #define dmb()		mb()

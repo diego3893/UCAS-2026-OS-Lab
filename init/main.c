@@ -46,6 +46,7 @@
 #include <csr.h>
 #include <asm/regs.h>
 #include <os/smp.h>
+#include <os/net.h>
 
 extern void ret_from_exception();
 static long do_readch(void);
@@ -174,6 +175,7 @@ static void init_syscall(void)
     syscall[SYSCALL_THREAD_EXIT] = (long (*)())do_thread_exit;
     syscall[SYSCALL_SHM_GET] = (long (*)())shm_page_get;
     syscall[SYSCALL_SHM_DT] = (long (*)())shm_page_dt;
+    syscall[SYSCALL_NET_SEND] = (long (*)())do_net_send;
 }
 
 static long do_readch(void){

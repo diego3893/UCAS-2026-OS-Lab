@@ -437,6 +437,7 @@ extern volatile uint8_t *e1000;
 
 /* E1000 Function Definitions */
 void e1000_init(void);
+unsigned e1000_tx_available();
 int e1000_transmit(void *txpacket, int length);
 int e1000_poll(void *rxbuffer);
 
