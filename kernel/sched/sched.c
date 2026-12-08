@@ -13,6 +13,7 @@
 #include <asm/regs.h>
 #include <csr.h>
 #include <os/smp.h>
+#include <os/net.h>
 
 #define MIN_TIME_SLICE 1
 #define MAX_TIME_SLICE 8
@@ -786,6 +787,7 @@ static void terminate_process(pcb_t *task){
 
     do_barrier_cancel_wait(&task->list);
     list_del(&task->list);
+    net_release_rx_port(task->pid);
 
     task->status = TASK_EXITED;
     task->workload_valid = 0;

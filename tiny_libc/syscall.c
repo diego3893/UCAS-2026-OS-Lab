@@ -259,9 +259,13 @@ int sys_net_send(void *txpacket, int length){
     return (int)invoke_syscall(SYSCALL_NET_SEND, (long)txpacket, (long)length, IGNORE, IGNORE, IGNORE);
 }
 
+int sys_net_recv_port(void *rxbuffer, int pkt_num, int *pkt_lens, int port){
+    return (int)invoke_syscall(SYSCALL_NET_RECV, (long)rxbuffer, (long)pkt_num, (long)pkt_lens, (long)port, IGNORE);
+}
+
 int sys_net_recv(void *rxbuffer, int pkt_num, int *pkt_lens)
 {
     /* TODO: [p5-task2] call invoke_syscall to implement sys_net_recv */
-    return (int)invoke_syscall(SYSCALL_NET_RECV, (long)rxbuffer, (long)pkt_num, (long)pkt_lens, IGNORE, IGNORE);
+    return sys_net_recv_port(rxbuffer, pkt_num, pkt_lens, 0);
 }
 /************************************************************/

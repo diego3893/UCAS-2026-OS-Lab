@@ -71,4 +71,6 @@ pid_t sys_thread_create(uintptr_t trampoline, uintptr_t start_routine, uintptr_t
 int sys_thread_join(pthread_t thread);
 void sys_thread_exit(void);
 
+int sys_net_recv_port(void *rxbuffer, int pkt_num, int *pkt_lens, int port);
+
 #endif

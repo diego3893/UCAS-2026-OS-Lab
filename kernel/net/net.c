@@ -16,10 +16,37 @@ static uint8_t rx_stage[RX_PKT_SIZE];
 
 static bool txqe_retry; // 是否还有剩余的TXQE阻塞，即是否需要轮询进行补查
 
-static uint8_t rx_queue[PKT_NUM][RX_PKT_SIZE]; // 中断处理从接收队列中取出数据的buffer
-static int rx_queue_len[PKT_NUM]; // 上述每帧的长度
-static unsigned rx_queue_head; // 队头
-static unsigned rx_queue_count; // 队列长度
+// static uint8_t rx_queue[PKT_NUM][RX_PKT_SIZE]; // 中断处理从接收队列中取出数据的buffer
+// static int rx_queue_len[PKT_NUM]; // 上述每帧的长度
+// static unsigned rx_queue_head; // 队头
+// static unsigned rx_queue_count; // 队列长度
+// 将FIFO分为三组，对应默认收发包，监听端口0和1
+enum {
+    RX_DEFAULT,
+    RX_LISTENER_0,
+    RX_LISTENER_1,
+    RX_QUEUE_COUNT
+};
+
+typedef struct {
+    uint8_t frames[PKT_NUM][RX_PKT_SIZE];
+    int lengths[PKT_NUM];
+    unsigned head;
+    unsigned count;
+    pid_t owner;
+    uint16_t port;
+} net_rx_queue_t;
+
+static net_rx_queue_t rx_queues[RX_QUEUE_COUNT];
+
+static LIST_HEAD(recv_listener0_block_queue);
+static LIST_HEAD(recv_listener1_block_queue);
+
+static list_head *const rx_wait_queues[RX_QUEUE_COUNT] = {
+    [RX_DEFAULT] = &recv_block_queue,
+    [RX_LISTENER_0] = &recv_listener0_block_queue,
+    [RX_LISTENER_1] = &recv_listener1_block_queue
+};
 
 // 在内核缓冲区与用户缓冲区之间逐页拷贝
 static int copy_net_user(void *buffer, uintptr_t va, uint32_t length, PTE access){
@@ -131,18 +158,155 @@ void net_poll_tx(void){
 }
 
 // 从接受队列接受一个包，放到rx_queue
-static int net_recv_one(void){
-    if(rx_queue_count == 0){
-        return e1000_poll(rx_stage);
+// static int net_recv_one(void){
+//     if(rx_queue_count == 0){
+//         return e1000_poll(rx_stage);
+//     }
+//     int length = rx_queue_len[rx_queue_head];
+//     memcpy(rx_stage, rx_queue[rx_queue_head], (uint32_t)length);
+//     rx_queue_head = (rx_queue_head+1)%PKT_NUM;
+//     --rx_queue_count;
+//     return length;
+// }
+
+// 根据端口号找FIFO
+static int rx_queue_index(int port){
+    for(int i=RX_LISTENER_0; i<RX_QUEUE_COUNT; ++i){
+        if(rx_queues[i].owner!=0 && rx_queues[i].port==port){
+            return i;
+        }
     }
-    int length = rx_queue_len[rx_queue_head];
-    memcpy(rx_stage, rx_queue[rx_queue_head], (uint32_t)length);
-    rx_queue_head = (rx_queue_head+1)%PKT_NUM;
-    --rx_queue_count;
+    return RX_DEFAULT;
+}
+
+// 分配FIFO，绑定端口和pid。返回-1表示出错
+static int rx_bind_port(int port, pid_t pid){
+    if(port == 0){
+        return RX_DEFAULT;
+    }
+    if(port<0 || port>65535){
+        return -1;
+    }
+
+    int free_index = -1;
+    for(int i=RX_LISTENER_0; i<RX_QUEUE_COUNT; ++i){
+        net_rx_queue_t *queue = &rx_queues[i];
+        if(queue->owner == 0){
+            if(free_index < 0){
+                free_index = i;
+            }
+            continue;
+        }
+        if(queue->port == port){
+            return queue->owner==pid ? i : -1;
+        }
+        if(queue->owner == pid){
+            return -1;
+        }
+    }
+    if(free_index < 0){
+        return -1;
+    }
+
+    rx_queues[free_index].port = (uint16_t)port;
+    rx_queues[free_index].owner = pid;
+    return free_index;
+}
+
+// 对包做格式检查，并返回这个包端口对应的FIFO
+static int rx_frame_queue(const uint8_t *frame, int length){
+    // 14字节以太网头、20字节IPv4头、20字节TCP头
+    if(length<54 || ((frame[12]<<8)|frame[13])!=ETH_P_IP || 
+       frame[14]!=0x45 || frame[23]!=6 || (frame[46]>>4)!=5){ // 检查IPv4，IP头长度，TCP协议，TCP段长度
+        return RX_DEFAULT;
+    }
+
+    int port = (frame[36]<<8)|frame[37];
+    return rx_queue_index(port);
+}
+
+// 判断是否有端口监听
+static bool rx_has_listener(void){
+    return rx_queues[RX_LISTENER_0].owner!=0 ||
+           rx_queues[RX_LISTENER_1].owner!=0;
+}
+
+static void net_fill_rx(int wanted){
+    bool has_listener = rx_has_listener();
+
+    for(unsigned i=0; i<RXDESCS; ++i){
+        // 非监听且普通FIFO满就退出
+        if(!has_listener && rx_queues[RX_DEFAULT].count==PKT_NUM){
+            break;
+        }
+        int length = e1000_poll(rx_stage);
+        if(length <= 0){
+            break;
+        }
+        int index = rx_frame_queue(rx_stage, length);
+        if(rx_queues[index].owner == 0){
+            index = RX_DEFAULT;
+        }
+        net_rx_queue_t *queue = &rx_queues[index];
+        if(queue->count == PKT_NUM){
+            // 缓冲区满则丢包
+            continue;
+        }
+
+        unsigned tail = (queue->head+queue->count)%PKT_NUM;
+        memcpy(queue->frames[tail], rx_stage, (uint32_t)length);
+        queue->lengths[tail] = length;
+        ++queue->count;
+
+        // 所需端口已有帧，交付
+        if(index == wanted){
+            break;
+        }
+    }
+
+    // 唤醒阻塞线程
+    for(int i=0; i<RX_QUEUE_COUNT; ++i){
+        unsigned ready = rx_queues[i].count;
+        list_head *waiters = rx_wait_queues[i];
+        while(ready>0 && !list_empty(waiters)){
+            do_unblock(waiters->next);
+            --ready;
+        }
+    }
+}
+
+static int net_recv_one(int index){
+    net_rx_queue_t *queue = &rx_queues[index];
+    if(queue->count == 0){
+        if(!rx_has_listener()){
+            return e1000_poll(rx_stage);
+        }
+        net_fill_rx(index);
+        if(queue->count == 0){
+            return 0;
+        }
+    }
+    unsigned head = queue->head;
+    int length = queue->lengths[head];
+    memcpy(rx_stage, queue->frames[head], (uint32_t)length);
+    queue->head = (head+1)%PKT_NUM;
+    --queue->count;
     return length;
 }
 
-int do_net_recv(void *rxbuffer, int pkt_num, int *pkt_lens){
+// FIFO解绑定
+void net_release_rx_port(pid_t pid){
+    for(int i=RX_LISTENER_0; i<RX_QUEUE_COUNT; ++i){
+        net_rx_queue_t *queue = &rx_queues[i];
+        if(queue->owner == pid){
+            queue->owner = 0;
+            queue->head = 0;
+            queue->count = 0;
+        }
+    }
+}
+
+int do_net_recv(void *rxbuffer, int pkt_num, int *pkt_lens, int port){
     // TODO: [p5-task2] Receive one network packet via e1000 device
     // TODO: [p5-task3] Call do_block when there is no packet on the way
     if(e1000==NULL || current_running->pid==0 || rxbuffer==NULL ||
@@ -158,13 +322,18 @@ int do_net_recv(void *rxbuffer, int pkt_num, int *pkt_lens){
         return -1;
     }
 
+    int index = rx_bind_port(port, current_running->pid);
+    if(index < 0){
+        return -1;
+    }
+
     int total = 0;
     for(int i=0; i<pkt_num; ++i){
-        int length = net_recv_one();
+        int length = net_recv_one(index);
         // task1: 没有接受包则阻塞
         while(length == 0){
-            do_block(&current_running->list, &recv_block_queue);
-            length = net_recv_one();
+            do_block(&current_running->list, rx_wait_queues[index]);
+            length = net_recv_one(index);
         }
 
         if(length<0 || length>INT32_MAX-total || (uintptr_t)length>USER_VA_LIMIT-data_va){
@@ -184,34 +353,16 @@ int do_net_recv(void *rxbuffer, int pkt_num, int *pkt_lens){
     return total;
 }
 
-// void net_poll_rx(){
-//     if(!list_empty(&recv_block_queue)){
-//         do_unblock(recv_block_queue.next);
-//     }
-// }
-
 static void e1000_handle_rxdmt0(void){
-    while(rx_queue_count < PKT_NUM){
-        unsigned tail = (rx_queue_head+rx_queue_count)%PKT_NUM;
-        int length = e1000_poll(rx_queue[tail]);
-        if(length <= 0){
-            break;
-        }
-
-        rx_queue_len[tail] = length;
-        ++rx_queue_count;
-    }
-
-    unsigned ready = rx_queue_count;
-    while(ready>0 && !list_empty(&recv_block_queue)){
-        do_unblock(recv_block_queue.next);
-        --ready;
-    }
+    net_fill_rx(-1); // -1不可能匹配，因此处理所有帧
 }
 
 void net_poll_rx(void){
-    if(!list_empty(&recv_block_queue)){
-        e1000_handle_rxdmt0();
+    for(int i=0; i<RX_QUEUE_COUNT; ++i){
+        if(!list_empty(rx_wait_queues[i])){
+            e1000_handle_rxdmt0();
+            return;
+        }
     }
 }
 
