@@ -22,6 +22,7 @@ static unsigned rx_next; // 接受队列 软件接下来处理的描述符
 static unsigned rx_frame_len; // 接受帧长度
 static bool rx_discarding; // 是否跳过当前接受描述符
 static uint8_t rx_frame[RX_PKT_SIZE]; // 处理EOP=0
+static bool test_tx_hold = true;
 
 // Fixed Ethernet MAC Address of E1000
 static const uint8_t enetaddr[6] = {0x00, 0x0a, 0x35, 0x00, 0x1e, 0x53};
@@ -177,8 +178,18 @@ int e1000_transmit(void *txpacket, int length){
     desc->status = 0;
     local_flush_dcache();
     tx_tail = (tx_tail+1)%TXDESCS;
-    e1000_write_reg(e1000, E1000_TDT, tx_tail); // TDT+1，交给网卡
+    // e1000_write_reg(e1000, E1000_TDT, tx_tail); // TDT+1，交给网卡
+    if(!test_tx_hold){
+        e1000_write_reg(e1000, E1000_TDT, tx_tail);
+    }
     return length;
+}
+
+void e1000_test_release_tx(void){
+    if(test_tx_hold){
+        test_tx_hold = false;
+        e1000_write_reg(e1000, E1000_TDT, tx_tail);
+    }
 }
 
 /**

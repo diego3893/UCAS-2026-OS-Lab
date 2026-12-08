@@ -86,7 +86,11 @@ int do_net_send(void *txpacket, int length){
             }
             break;
         }
-        printv("> [NET] TX_BLOCK\r\n");
+        // 保存串口光标，在任务区的固定行输出后恢复。
+        lock_screen();
+        printv("\0337\033[18;1H> [NET] TX_BLOCK\0338");
+        unlock_screen();
+        e1000_test_release_tx();
         do_block(&current_running->list, &send_block_queue);
     }
     if(copy_net_user(tx_stage, va, (uint32_t)length, _PAGE_READ) != 0){
@@ -219,11 +223,15 @@ void net_handle_irq(void){
     if(cause&E1000_ICR_TXQE){
         list_node_t *first = send_block_queue.next;
         e1000_handle_txqe();
-        printv("> [NET IRQ] TXQE wake=%d\r\n", first!=send_block_queue.next);
+        lock_screen();
+        printv("\0337\033[19;1H> [NET IRQ] TXQE wake=%d\0338", first!=send_block_queue.next);
+        unlock_screen();
     }
     if(cause&E1000_ICR_RXDMT0){
         list_node_t *first = recv_block_queue.next;
         e1000_handle_rxdmt0();
-        printv("> [NET IRQ] RXDMT0 wake=%d\r\n", first!=recv_block_queue.next);
+        lock_screen();
+        printv("\0337\033[20;1H> [NET IRQ] RXDMT0 wake=%d\0338", first!=recv_block_queue.next);
+        unlock_screen();
     }
 }
