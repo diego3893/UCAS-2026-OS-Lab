@@ -6,6 +6,7 @@
 #include <os/smp.h>
 #include <os/mm.h>
 #include <os/net.h>
+#include <printk.h>
 
 static LIST_HEAD(send_block_queue);
 static LIST_HEAD(recv_block_queue);
@@ -85,7 +86,7 @@ int do_net_send(void *txpacket, int length){
             }
             break;
         }
-
+        printv("> [NET] TX_BLOCK\r\n");
         do_block(&current_running->list, &send_block_queue);
     }
     if(copy_net_user(tx_stage, va, (uint32_t)length, _PAGE_READ) != 0){
@@ -216,9 +217,13 @@ void net_handle_irq(void){
     uint32_t cause = e1000_read_reg(e1000, E1000_ICR);
 
     if(cause&E1000_ICR_TXQE){
+        list_node_t *first = send_block_queue.next;
         e1000_handle_txqe();
+        printv("> [NET IRQ] TXQE wake=%d\r\n", first!=send_block_queue.next);
     }
     if(cause&E1000_ICR_RXDMT0){
+        list_node_t *first = recv_block_queue.next;
         e1000_handle_rxdmt0();
+        printv("> [NET IRQ] RXDMT0 wake=%d\r\n", first!=recv_block_queue.next);
     }
 }
