@@ -440,6 +440,6 @@ void e1000_init(void);
 unsigned e1000_tx_available();
 int e1000_transmit(void *txpacket, int length);
 int e1000_poll(void *rxbuffer);
-void e1000_test_release_tx(void);
+// void e1000_test_release_tx(void);
 
 #endif  // !_E1000_HW_H_
