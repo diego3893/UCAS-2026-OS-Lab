@@ -59,6 +59,7 @@ void handle_irq_timer(regs_context_t *regs, uint64_t stval, uint64_t scause)
 
     check_sleeping();
     net_poll_tx();
+    net_poll_rx();
     bios_set_timer(get_ticks()+TIMER_INTERVAL);
     if(current_running->pid!=0 && current_running->ticks_left>1){
         current_running->ticks_left--;
