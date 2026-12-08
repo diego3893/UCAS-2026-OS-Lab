@@ -24,11 +24,12 @@
 #include <plic.h>
 
 static void *plic_regs;
+static struct plic_handler plic_handlers;
 
 static void plic_toggle(struct plic_handler *handler, int hwirq, int enable)
 {
 	uint32_t *reg = handler->enable_base + (hwirq / 32) * sizeof(uint32_t);
-	uint32_t hwirq_mask = 1 << (hwirq % 32);
+	uint32_t hwirq_mask = 1U << (hwirq % 32);
 
 	if (enable)
 		writel(readl(reg) | hwirq_mask, reg);

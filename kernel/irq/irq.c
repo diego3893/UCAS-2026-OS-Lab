@@ -10,6 +10,7 @@
 #include <os/smp.h>
 #include <os/mm.h>
 #include <os/net.h>
+#include <plic.h>
 
 handler_t irq_table[IRQC_COUNT];
 handler_t exc_table[EXCC_COUNT];
@@ -58,8 +59,10 @@ void handle_irq_timer(regs_context_t *regs, uint64_t stval, uint64_t scause)
     #endif
 
     check_sleeping();
-    net_poll_tx();
-    net_poll_rx();
+    if(get_current_cpu_id() == 0){
+        net_poll_tx();
+        net_poll_rx();
+    }
     bios_set_timer(get_ticks()+TIMER_INTERVAL);
     if(current_running->pid!=0 && current_running->ticks_left>1){
         current_running->ticks_left--;
@@ -68,10 +71,17 @@ void handle_irq_timer(regs_context_t *regs, uint64_t stval, uint64_t scause)
     do_scheduler();
 }
 
-void handle_irq_ext(regs_context_t *regs, uint64_t stval, uint64_t scause)
-{
+void handle_irq_ext(regs_context_t *regs, uint64_t stval, uint64_t scause){
     // TODO: [p5-task4] external interrupt handler.
     // Note: plic_claim and plic_complete will be helpful ...
+    uint32_t source = plic_claim(); // 取得外部中断设备号
+    if(source == 0){
+        return;
+    }
+    if(source==PLIC_E1000_PYNQ_IRQ || source==PLIC_E1000_QEMU_IRQ){
+        net_handle_irq();
+    }
+    plic_complete((int)source); // 向PLIC返回结果
 }
 
 void init_exception()
@@ -92,6 +102,7 @@ void init_exception()
         irq_table[i] = handle_other;
     }
     irq_table[IRQC_S_TIMER] = handle_irq_timer;
+    irq_table[IRQC_S_EXT] = handle_irq_ext;
 
     /* TODO: [p2-task3] set up the entrypoint of exceptions */
     setup_exception();

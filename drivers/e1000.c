@@ -121,6 +121,7 @@ static void e1000_configure_rx(void){
     e1000_write_reg(e1000, E1000_RCTL, E1000_RCTL_EN|E1000_RCTL_BAM|E1000_RCTL_SZ_2048);
 
     /* TODO: [p5-task4] Enable RXDMT0 Interrupt */
+    e1000_write_reg(e1000, E1000_IMS, E1000_IMS_RXDMT0);
 }
 
 /**
