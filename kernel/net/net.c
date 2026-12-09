@@ -28,9 +28,21 @@ enum {
     RX_QUEUE_COUNT
 };
 
+// typedef struct {
+//     uint8_t frames[PKT_NUM][RX_PKT_SIZE];
+//     int lengths[PKT_NUM];
+//     unsigned head;
+//     unsigned count;
+//     pid_t owner;
+//     uint16_t port;
+// } net_rx_queue_t;
+
+// static net_rx_queue_t rx_queues[RX_QUEUE_COUNT];
+
+#define RX_POOL_SIZE (PKT_NUM*RX_QUEUE_COUNT)
+
 typedef struct {
-    uint8_t frames[PKT_NUM][RX_PKT_SIZE];
-    int lengths[PKT_NUM];
+    unsigned slots[RX_POOL_SIZE]; // 改为共享槽位，每个FIFO保存下标
     unsigned head;
     unsigned count;
     pid_t owner;
@@ -38,6 +50,16 @@ typedef struct {
 } net_rx_queue_t;
 
 static net_rx_queue_t rx_queues[RX_QUEUE_COUNT];
+
+static uint8_t rx_frames[RX_POOL_SIZE][RX_PKT_SIZE]; // 帧buffer
+static int rx_lengths[RX_POOL_SIZE];
+static unsigned rx_free_slots[RX_POOL_SIZE]; // 空闲槽位复用，存下标
+static unsigned rx_free_count;
+static unsigned rx_next_unused;
+
+static bool rx_pool_full(void){
+    return rx_free_count==0 && rx_next_unused==RX_POOL_SIZE;
+}
 
 static LIST_HEAD(recv_listener0_block_queue);
 static LIST_HEAD(recv_listener1_block_queue);
@@ -235,30 +257,28 @@ static void net_fill_rx(int wanted){
     bool has_listener = rx_has_listener();
 
     for(unsigned i=0; i<RXDESCS; ++i){
-        // 非监听且普通FIFO满就退出
-        if(!has_listener && rx_queues[RX_DEFAULT].count==PKT_NUM){
+        if(rx_pool_full() || (!has_listener && rx_queues[RX_DEFAULT].count>=PKT_NUM)){
             break;
         }
-        int length = e1000_poll(rx_stage);
+        unsigned slot = rx_free_count ? rx_free_slots[rx_free_count-1] : rx_next_unused; // 优先复用空闲槽位
+        int length = e1000_poll(rx_frames[slot]); // 将数据放入槽位
         if(length <= 0){
             break;
         }
-        int index = rx_frame_queue(rx_stage, length);
-        if(rx_queues[index].owner == 0){
-            index = RX_DEFAULT;
-        }
-        net_rx_queue_t *queue = &rx_queues[index];
-        if(queue->count == PKT_NUM){
-            // 缓冲区满则丢包
-            continue;
+        if(rx_free_count > 0){
+            --rx_free_count;
+        }else{
+            ++rx_next_unused;
         }
 
-        unsigned tail = (queue->head+queue->count)%PKT_NUM;
-        memcpy(queue->frames[tail], rx_stage, (uint32_t)length);
-        queue->lengths[tail] = length;
+        int index = rx_frame_queue(rx_frames[slot], length);
+        net_rx_queue_t *queue = &rx_queues[index];
+        unsigned tail = (queue->head+queue->count)%RX_POOL_SIZE;
+
+        rx_lengths[slot] = length;
+        queue->slots[tail] = slot;
         ++queue->count;
 
-        // 所需端口已有帧，交付
         if(index == wanted){
             break;
         }
@@ -286,11 +306,16 @@ static int net_recv_one(int index){
             return 0;
         }
     }
-    unsigned head = queue->head;
-    int length = queue->lengths[head];
-    memcpy(rx_stage, queue->frames[head], (uint32_t)length);
-    queue->head = (head+1)%PKT_NUM;
+    unsigned slot = queue->slots[queue->head];
+    int length = rx_lengths[slot];
+    memcpy(rx_stage, rx_frames[slot], (uint32_t)length);
+    queue->head = (queue->head+1)%RX_POOL_SIZE;
     --queue->count;
+    bool was_full = rx_pool_full();
+    rx_free_slots[rx_free_count++] = slot;
+    if(was_full){
+        net_fill_rx(-1);
+    }
     return length;
 }
 
@@ -298,11 +323,20 @@ static int net_recv_one(int index){
 void net_release_rx_port(pid_t pid){
     for(int i=RX_LISTENER_0; i<RX_QUEUE_COUNT; ++i){
         net_rx_queue_t *queue = &rx_queues[i];
-        if(queue->owner == pid){
-            queue->owner = 0;
-            queue->head = 0;
-            queue->count = 0;
+        if(queue->owner != pid){
+            continue;
         }
+
+        while(queue->count > 0){ // 清空该队列的包，归还槽位
+            unsigned slot = queue->slots[queue->head];
+            rx_free_slots[rx_free_count++] = slot;
+            queue->head = (queue->head+1)%RX_POOL_SIZE;
+            --queue->count;
+        }
+
+        queue->owner = 0;
+        queue->port = 0;
+        queue->head = 0;
     }
 }
 
