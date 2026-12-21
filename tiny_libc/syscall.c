@@ -40,10 +40,10 @@ void sys_move_cursor(int x, int y)
     /* TODO: [p2-task3] call invoke_syscall to implement sys_move_cursor */
 }
 
-void sys_write(char *buff)
+void sys_screen_write(char *buff)
 {
     /* TODO: [p2-task1] call call_jmptab to implement sys_write */
-    invoke_syscall(SYSCALL_WRITE, (long)buff, IGNORE, IGNORE, IGNORE, IGNORE);
+    invoke_syscall(SYSCALL_SCREEN_WRITE, (long)buff, IGNORE, IGNORE, IGNORE, IGNORE);
     /* TODO: [p2-task3] call invoke_syscall to implement sys_write */
 }
 
@@ -267,5 +267,29 @@ int sys_net_recv(void *rxbuffer, int pkt_num, int *pkt_lens)
 {
     /* TODO: [p5-task2] call invoke_syscall to implement sys_net_recv */
     return sys_net_recv_port(rxbuffer, pkt_num, pkt_lens, 0);
+}
+
+int sys_mkfs(void){
+    return invoke_syscall(SYSCALL_MKFS, IGNORE, IGNORE, IGNORE, IGNORE, IGNORE);
+}
+
+int sys_statfs(void){
+    return invoke_syscall(SYSCALL_STATFS, IGNORE, IGNORE, IGNORE, IGNORE, IGNORE);
+}
+
+int sys_cd(const char *path){
+    return invoke_syscall(SYSCALL_CD, (long)path, IGNORE, IGNORE, IGNORE, IGNORE);
+}
+
+int sys_mkdir(const char *path){
+    return invoke_syscall(SYSCALL_MKDIR, (long)path, IGNORE, IGNORE, IGNORE, IGNORE);
+}
+
+int sys_rmdir(const char *path){
+    return invoke_syscall(SYSCALL_RMDIR, (long)path, IGNORE, IGNORE, IGNORE, IGNORE);
+}
+
+int sys_ls(const char *path){
+    return invoke_syscall(SYSCALL_LS, (long)path, IGNORE, IGNORE, IGNORE, IGNORE);
 }
 /************************************************************/

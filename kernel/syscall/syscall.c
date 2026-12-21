@@ -18,7 +18,7 @@ void handle_syscall(regs_context_t *regs, uint64_t interrupt, uint64_t cause)
     if(syscall_num>=0 && syscall_num<NUM_SYSCALLS && syscall[syscall_num]!=0){
         #if FINE_GRAINED_LOCK
             int screen_call =
-                syscall_num==SYSCALL_WRITE ||
+                syscall_num==SYSCALL_SCREEN_WRITE ||
                 syscall_num==SYSCALL_CURSOR ||
                 syscall_num==SYSCALL_REFLUSH ||
                 syscall_num==SYSCALL_CLEAR;

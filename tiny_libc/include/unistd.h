@@ -7,7 +7,7 @@ typedef pid_t pthread_t;
 
 void sys_sleep(uint32_t time);
 void sys_yield(void);
-void sys_write(char *buff);
+void sys_screen_write(char *buff);
 void sys_move_cursor(int x, int y);
 void sys_reflush(void);
 long sys_get_timebase(void);
@@ -72,5 +72,12 @@ int sys_thread_join(pthread_t thread);
 void sys_thread_exit(void);
 
 int sys_net_recv_port(void *rxbuffer, int pkt_num, int *pkt_lens, int port);
+
+int sys_mkfs(void);
+int sys_statfs(void);
+int sys_cd(const char *path);
+int sys_mkdir(const char *path);
+int sys_rmdir(const char *path);
+int sys_ls(const char *path);
 
 #endif
