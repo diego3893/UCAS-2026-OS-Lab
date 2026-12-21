@@ -409,7 +409,7 @@ pid_t do_exec(char *name, int argc, char **argv){
     }
     memset(space, 0, PAGE_SIZE);
     address_space_t *parent_space = current_running->space;
-    space->cwd_inode = parent_space!=NULL ? parent_space->cwd_inode : FS_ROOT_INO;
+    space->cwd_inode = parent_space!=NULL ? parent_space->cwd_inode : FS_ROOT_INODE;
     list_init(&space->waiters);
     task->space = space;
     task->user_stack_top = USER_STACK_ADDR;
