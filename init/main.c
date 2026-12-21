@@ -48,6 +48,7 @@
 #include <os/smp.h>
 #include <os/net.h>
 #include <plic.h>
+#include <os/fs.h>
 
 extern void ret_from_exception();
 static long do_readch(void);
@@ -141,7 +142,7 @@ static void init_syscall(void)
 
     syscall[SYSCALL_SLEEP] = (long (*)())do_sleep;
     syscall[SYSCALL_YIELD] = (long (*)())do_scheduler;
-    syscall[SYSCALL_WRITE] = (long (*)())screen_write;
+    syscall[SYSCALL_SCREEN_WRITE] = (long (*)())screen_write;
     syscall[SYSCALL_CURSOR] = (long (*)())screen_move_cursor;
     syscall[SYSCALL_REFLUSH] = (long (*)())screen_reflush;
     syscall[SYSCALL_GET_TIMEBASE] = (long (*)())get_time_base;
@@ -178,6 +179,12 @@ static void init_syscall(void)
     syscall[SYSCALL_SHM_DT] = (long (*)())shm_page_dt;
     syscall[SYSCALL_NET_SEND] = (long (*)())do_net_send;
     syscall[SYSCALL_NET_RECV] = (long (*)())do_net_recv;
+    syscall[SYSCALL_MKFS] = do_mkfs;
+    syscall[SYSCALL_STATFS] = do_statfs;
+    syscall[SYSCALL_CD] = do_cd;
+    syscall[SYSCALL_MKDIR] = do_mkdir;
+    syscall[SYSCALL_RMDIR] = do_rmdir;
+    syscall[SYSCALL_LS] = do_ls;
 }
 
 static long do_readch(void){
@@ -291,6 +298,9 @@ int main(void){
     // Init screen (QAQ)
     init_screen();
     printk("> [INIT] SCREEN initialization succeeded.\n");
+
+    uint64_t swap_end = swap_start+(uint64_t)SWAP_SLOT_COUNT*SWAP_SECTORS_PER_PAGE;
+    fs_init(swap_end);
 
     // Init Process Control Blocks |•'-'•) ✧
     // 全局对象初始化完成后再创建Shell，此时尚未开始调度
