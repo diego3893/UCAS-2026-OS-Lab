@@ -38,6 +38,65 @@
 // exec命令本身占一个位置，其余最多16个程序参数。
 #define SHELL_MAX_TOKENS 17
 
+#define SHELL_PATH_SIZE 1024
+
+static char shell_path[SHELL_PATH_SIZE] = "/";
+
+static void print_prompt(){
+    printf("root@UCAS_OS:%s# ", shell_path[0] ? shell_path : "?");
+}
+
+// cd后才更新shell显示的绝对路径
+static void update_shell_path(const char *path){
+    if(*path == '/'){ // 绝对路径
+        shell_path[0] = '/';
+        shell_path[1] = '\0';
+    }
+    if(shell_path[0] == '\0'){
+        return;
+    }
+
+    size_t length = strlen(shell_path);
+
+    while(*path){
+        if(*path == '/'){
+            ++path;
+            continue;
+        }
+        const char *part = path;
+        while(*path && *path!='/'){
+            ++path;
+        }
+        size_t part_length = path-part;
+        if(part_length==1 && part[0]=='.'){ // 当前目录，忽略，不修改绝对路径
+            continue;
+        }
+        if(part_length==2 && part[0]=='.' && part[1]=='.'){ // 路径回退到父目录
+            while(length>1 && shell_path[length-1]!='/'){
+                --length;
+            }
+            if(length > 1){ // 去掉 /
+                --length;
+            }
+            shell_path[length] = '\0';
+            continue;
+        }
+
+        size_t separator = length>1 ? 1 : 0;
+        if(length+separator+part_length >= sizeof(shell_path)){ // buffer不足
+            shell_path[0] = '\0';
+            return;
+        }
+        if(separator){
+            shell_path[length++] = '/';
+        }
+        for(size_t i=0; i<part_length; ++i){
+            shell_path[length++] = part[i]; // 复制path
+        }
+        shell_path[length] = '\0';
+    }
+}
+
  /**
   * @brief 按空格或制表符拆分命令，直接修改输入缓冲区
   * 
@@ -269,7 +328,13 @@ static void execute_command(char *line){
             return;
         }
 
-        pid_t pid = sys_exec(tokens[1], count-1, &tokens[1]); // exec创建进程
+        pid_t pid;
+        if(count==2 && strcmp(tokens[1], "shell")==0 && shell_path[0]=='/' && strlen(shell_path)+sizeof("shell")+1<=1024){
+            char *child_argv[] = {tokens[1], shell_path};
+            pid = sys_exec(tokens[1], 2, child_argv); // 子shell继承路径显示
+        }else{
+            pid = sys_exec(tokens[1], count-1, &tokens[1]);
+        }
 
         if(pid == 0){
             printf("exec failed.\n");
@@ -334,6 +399,9 @@ static void execute_command(char *line){
         int result;
         if(strcmp(command, "cd") == 0){
             result = sys_cd(tokens[1]);
+            if(result == 0){
+                update_shell_path(tokens[1]); // cd后更新path
+            }
         }else if(strcmp(command, "mkdir") == 0){
             result = sys_mkdir(tokens[1]);
         }else{
@@ -348,7 +416,7 @@ static void execute_command(char *line){
     printf("unknown command\n");
 }
 
-int main(void){
+int main(int argc, char *argv[]){
     char line[SHELL_BUFFER_SIZE];
     int length = 0;
     int too_long = 0;
@@ -356,7 +424,14 @@ int main(void){
 
     sys_move_cursor(0, SHELL_BEGIN);
     printf("------------------- COMMAND -------------------\n");
-    printf("> root@UCAS_OS: ");
+
+    if(argc==2 && argv[1][0]=='/' && strlen(argv[1])<sizeof(shell_path)){
+        strcpy(shell_path, argv[1]);
+    }else if(sys_getpid() != 1){
+        shell_path[0] = '\0';
+    }
+
+    print_prompt();
 
     while(1){
         // TODO [P3-task1]: call syscall to read UART port
@@ -394,7 +469,7 @@ int main(void){
             length = 0;
             too_long = 0;
 
-            printf("> root@UCAS_OS: ");
+            print_prompt();
             continue;
         }
 
