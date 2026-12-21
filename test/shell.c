@@ -185,6 +185,8 @@ static void execute_command(char *line){
 
     int count = split_command(line, tokens);
 
+    const char *command = tokens[0];
+
     if(count < 0){
         printf("Too many arguments.\n");
         return;
@@ -197,12 +199,12 @@ static void execute_command(char *line){
         return;
     }
 
-    if(background && strcmp(tokens[0], "exec")!=0){
+    if(background && strcmp(command, "exec")!=0){
         printf("& is only supported for exec.\n");
         return;
     }
 
-    if(strcmp(tokens[0], "ps") == 0){
+    if(strcmp(command, "ps") == 0){
         if(count != 1){
             printf("Usage: ps\n");
             return;
@@ -212,7 +214,7 @@ static void execute_command(char *line){
         return;
     }
 
-    if(strcmp(tokens[0], "clear") == 0){
+    if(strcmp(command, "clear") == 0){
         if(count != 1){
             printf("Usage: clear\n");
             return;
@@ -224,7 +226,7 @@ static void execute_command(char *line){
         return;
     }
 
-    if(strcmp(tokens[0], "taskset") == 0){
+    if(strcmp(command, "taskset") == 0){
         int mask;
         pid_t pid = 0;
         char *name = NULL;
@@ -261,7 +263,7 @@ static void execute_command(char *line){
         return;
     }
 
-    if(strcmp(tokens[0], "exec") == 0){
+    if(strcmp(command, "exec") == 0){
         if(count < 2){
             printf("Usage: exec name [args...] [&]\n");
             return;
@@ -283,7 +285,7 @@ static void execute_command(char *line){
         return;
     }
 
-    if(strcmp(tokens[0], "kill") == 0){
+    if(strcmp(command, "kill") == 0){
         pid_t pid;
 
         if(count!=2 || !parse_pid(tokens[1], &pid)){
@@ -297,6 +299,49 @@ static void execute_command(char *line){
             printf("No such process.\n");
         }
 
+        return;
+    }
+
+    //////////// fs
+    if(strcmp(command, "mkfs")==0 || strcmp(command, "statfs")==0){
+        if(count != 1){
+            printf("Usage: %s\n", command);
+            return;
+        }
+        int result = strcmp(command, "mkfs")==0 ? sys_mkfs() : sys_statfs();
+        if(result < 0){
+            printf("%s failed.\n", command);
+        }
+        return;
+    }
+
+    if(strcmp(command, "ls") == 0){
+        if(count > 2){
+            printf("Usage: ls [path]\n");
+            return;
+        }
+        if(sys_ls(count==2 ? tokens[1] : NULL) < 0){
+            printf("ls failed.\n");
+        }
+        return;
+    }
+
+    if(strcmp(command, "cd")==0 || strcmp(command, "mkdir")==0 || strcmp(command, "rmdir")==0){
+        if(count != 2){
+            printf("Usage: %s path\n", command);
+            return;
+        }
+        int result;
+        if(strcmp(command, "cd") == 0){
+            result = sys_cd(tokens[1]);
+        }else if(strcmp(command, "mkdir") == 0){
+            result = sys_mkdir(tokens[1]);
+        }else{
+            result = sys_rmdir(tokens[1]);
+        }
+        if(result < 0){
+            printf("%s failed.\n", command);
+        }
         return;
     }
 
