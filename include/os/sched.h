@@ -71,6 +71,7 @@ typedef struct address_space{
     int live; // 尚未退出的线程数
     int dying; // 整个进程正在退出
     list_head waiters; // waitpid等待队列
+    uint32_t cwd_inode;
 }address_space_t;
 
 /* Process Control Block */

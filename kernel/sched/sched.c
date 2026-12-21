@@ -14,6 +14,7 @@
 #include <csr.h>
 #include <os/smp.h>
 #include <os/net.h>
+#include <os/fs.h>
 
 #define MIN_TIME_SLICE 1
 #define MAX_TIME_SLICE 8
@@ -407,6 +408,8 @@ pid_t do_exec(char *name, int argc, char **argv){
         return 0;
     }
     memset(space, 0, PAGE_SIZE);
+    address_space_t *parent_space = current_running->space;
+    space->cwd_inode = parent_space!=NULL ? parent_space->cwd_inode : FS_ROOT_INO;
     list_init(&space->waiters);
     task->space = space;
     task->user_stack_top = USER_STACK_ADDR;
