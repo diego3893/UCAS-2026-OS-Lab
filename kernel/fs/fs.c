@@ -351,7 +351,7 @@ long do_mkfs(void){
         return 0;
     }
 
-    if(fs_ready || (super.magic!=0 && super.magic!=UINT32_MAX)){ // fs已存在或者magic非法
+    if(fs_ready){
         return -1;
     }
     if(format_fs() < 0){
