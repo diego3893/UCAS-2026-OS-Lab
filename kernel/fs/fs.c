@@ -25,6 +25,8 @@
 #define FS_PATH_SIZE      256U // 路径缓冲区大小
 #define FS_NAME_SIZE      60U
 #define FS_TYPE_DIR       1U
+#define FS_TYPE_FILE 2U
+#define FS_FILE_MAX (FS_DIRECT_COUNT*FS_BLOCK_SIZE)
 #define FS_CHANGE_LIMIT   12 // 一次修改时的暂存块个数
 
 typedef struct{
@@ -222,7 +224,7 @@ static int free_bit(uint32_t map_base, uint32_t bit){
 }
 
 // 将目标inode读入*node，并判断合法性
-static int read_dir_inode(uint32_t inode, fs_inode_t *node){
+static int read_inode(uint32_t inode, fs_inode_t *node){
     if(inode==0 || inode>=FS_INODE_COUNT){
         return -1;
     }
@@ -231,13 +233,18 @@ static int read_dir_inode(uint32_t inode, fs_inode_t *node){
         return -1;
     }
     *node = io.inodes[inode%FS_INODES_PER_BLOCK];
-    if(node->type!=FS_TYPE_DIR || !is_data_block(node->direct[0])){ // 目录项，且第一个直接索引为数据区；合法性检查
+    return node->type==0 ? -1 : 0;
+}
+
+static int read_dir_inode(uint32_t inode, fs_inode_t *node){
+    // dir_inode检查
+    if(read_inode(inode, node)<0 || node->type!=FS_TYPE_DIR || !is_data_block(node->direct[0])){
         return -1;
     }
     return 0;
 }
 
-// 将对inode修改为*node，并放回块buf中
+// 将*node写入inode中，并放回块buf中
 static int stage_inode(uint32_t inode, const fs_inode_t *node){
     uint32_t block = FS_INODE_TABLE+inode/FS_INODES_PER_BLOCK;
     fs_block_t *edited = edit_block(block);
@@ -252,6 +259,35 @@ static void set_dentry(fs_dentry_t *entry, uint32_t inode, const char *name){
     memset(entry, 0, sizeof(*entry));
     entry->inode = inode;
     strcpy(entry->name, name);
+}
+
+// 将dentry的修改写回数据块，从mkdir中抽出给其他功能复用
+static int stage_dentry(fs_inode_t *parent, fs_dir_slot_t slot, uint32_t inode, const char *name){
+    int new_parent_block = slot.block==0; // slot未取到有效槽位
+    if(new_parent_block){ // 父目录当前块目录项已满，需要扩容
+        uint32_t i = 0;
+        while(i<FS_DIRECT_COUNT && parent->direct[i]!=0){
+            ++i;
+        }
+        if(i == FS_DIRECT_COUNT){
+            return -1;
+        }
+        uint32_t block = alloc_bit(FS_BLOCK_MAP, FS_DATA_START, FS_BLOCK_COUNT);
+        if(block == 0){
+            return -1;
+        }
+        parent->direct[i] = block;
+        slot = (fs_dir_slot_t){block, 0, i};
+    }
+    fs_block_t *parent_data = edit_block(slot.block);
+    if(parent_data == NULL){
+        return -1;
+    }
+    if(new_parent_block){
+        memset(parent_data, 0, sizeof(*parent_data));
+    }
+    set_dentry(&parent_data->entries[slot.index], inode, name); // 父目录写入新文件的dentry
+    return 0;
 }
 
 // 为目录新建inode，first_block由调用者分配
@@ -617,31 +653,9 @@ long do_mkdir(uintptr_t user_path){
     set_dentry(&child_data->entries[0], inode, ".");
     set_dentry(&child_data->entries[1], (uint32_t)parent_inode, "..");
 
-    int new_parent_block = slot.block==0; // slot未取到有效槽位
-    if(new_parent_block){ // 父目录当前块目录项已满，需要扩容
-        uint32_t i = 0;
-        while(i<FS_DIRECT_COUNT && parent.direct[i]!=0){
-            ++i;
-        }
-        if(i == FS_DIRECT_COUNT){
-            return -1;
-        }
-        uint32_t block = alloc_bit(FS_BLOCK_MAP, FS_DATA_START, FS_BLOCK_COUNT);
-        if(block == 0){
-            return -1;
-        }
-        parent.direct[i] = block;
-        slot = (fs_dir_slot_t){block, 0, i};
-    }
-
-    fs_block_t *parent_data = edit_block(slot.block);
-    if(parent_data == NULL){
+    if(stage_dentry(&parent, slot, inode, name) < 0){
         return -1;
     }
-    if(new_parent_block){
-        memset(parent_data, 0, sizeof(*parent_data));
-    }
-    set_dentry(&parent_data->entries[slot.index], inode, name); // 父目录写入新文件的dentry
 
     fs_inode_t child = new_dir_inode(child_block);
     parent.size += sizeof(fs_dentry_t);
@@ -737,4 +751,307 @@ long do_rmdir(uintptr_t user_path){
         return -1;
     }
     return commit_changes();
+}
+
+long do_touch(uintptr_t user_path){
+    address_space_t *space = current_running->space;
+    char path[FS_PATH_SIZE];
+    if(!fs_ready || space==NULL || copy_path(user_path, path)<0){
+        return -1;
+    }
+    if(path[strlen(path)-1] == '/'){ // touch对象不能是目录
+        return -1;
+    }
+
+    char *name;
+    int parent_inode = resolve_parent(path, space->cwd_inode, &name);
+    fs_inode_t parent;
+    fs_dir_slot_t slot = {0};
+    if(parent_inode<0 || read_dir_inode((uint32_t)parent_inode, &parent)<0 || find_name(&parent, name, NULL, &slot)!=0){ // slot为目录项空槽
+        return -1;
+    }
+
+    change_count = 0;
+    uint32_t inode = alloc_bit(FS_INODE_MAP, FS_ROOT_INODE+1, FS_INODE_COUNT);
+    if(inode==0 || stage_dentry(&parent, slot, inode, name)<0){ // 父目录中写入
+        return -1;
+    }
+
+    fs_inode_t file = {0};
+    file.type = FS_TYPE_FILE;
+    file.mode = 0666;
+    file.links = 1;
+    file.mtime = get_ticks();
+    parent.size += sizeof(fs_dentry_t);
+    parent.mtime = get_ticks();
+
+    if(stage_inode(inode, &file)<0 || stage_inode((uint32_t)parent_inode, &parent)<0){ // 写回inode
+        return -1;
+    }
+    return commit_changes();
+}
+
+// 寻找文件，返回inode
+static int lookup_file(char *path, uint32_t cwd, fs_inode_t *file){
+    if(path[strlen(path)-1] == '/'){
+        return -1;
+    }
+    char *name;
+    int parent_inode = resolve_parent(path, cwd, &name); // 分割父目录和子目录
+    fs_inode_t parent;
+    if(parent_inode<0 || read_dir_inode((uint32_t)parent_inode, &parent)<0){
+        return -1;
+    }
+    int inode = find_name(&parent, name, NULL, NULL);
+    if(inode<=0 || read_inode((uint32_t)inode, file)<0 || file->type!=FS_TYPE_FILE){
+        return -1;
+    }
+    return inode;
+}
+
+long do_open(uintptr_t user_path, long access){
+    address_space_t *space = current_running->space;
+    char path[FS_PATH_SIZE];
+    if(!fs_ready || space==NULL || access<FS_ACCESS_READ || access>(FS_ACCESS_READ|FS_ACCESS_WRITE) || copy_path(user_path, path)<0){
+        return -1;
+    }
+
+    fs_inode_t file;
+    int inode = lookup_file(path, space->cwd_inode, &file);
+    if(inode < 0){
+        return -1;
+    }
+    if(((access&FS_ACCESS_READ) && !(file.mode&0444)) ||
+       ((access&FS_ACCESS_WRITE) && !(file.mode&0222))){ // 判断权限
+        return -1;
+    }
+
+    for(int fd=0; fd<FS_FD_COUNT; ++fd){ // 返回描述符
+        if(space->files[fd].inode == 0){
+            space->files[fd] = (fs_fd_t){.inode = (uint32_t)inode, .access = access};
+            return fd;
+        }
+    }
+    return -1;
+}
+
+// 根据fd获取地址空间的描述符
+static fs_fd_t *get_file_fd(long fd){
+    address_space_t *space = current_running->space;
+    if(space==NULL || fd<0 || fd>=FS_FD_COUNT || space->files[fd].inode==0){
+        return NULL;
+    }
+    return &space->files[fd];
+}
+
+long do_close(long fd){
+    fs_fd_t *file = get_file_fd(fd);
+    if(file == NULL){
+        return -1;
+    }
+    *file = (fs_fd_t){0};
+    return 0;
+}
+
+static uint8_t file_buffer[FS_BLOCK_SIZE];
+
+/**
+ * @brief 在用户va和内核buffer之间拷贝数据
+ * 
+ * @param buffer 内核buffer
+ * @param va 用户va
+ * @param count 字节数
+ * @param access 权限
+ * @return int 正常返回为0，否则-1
+ */
+static int copy_file_user(uint8_t *buffer, uintptr_t va, uint32_t count, PTE access){
+    uintptr_t pgdir = current_running->pgdir;
+    const PTE required = _PAGE_PRESENT|_PAGE_USER|_PAGE_READ|access;
+
+    while(count > 0){
+        PTE *entry = walk_user_pte(pgdir, va, 0);
+        if(entry==NULL || !(*entry&_PAGE_PRESENT)){
+            int swapped = entry!=NULL && (*entry&_PAGE_SWAPPED);
+            int new_dst = access==_PAGE_WRITE && (entry==NULL || *entry==0);
+            if((!swapped && !new_dst) || swap_handle_fault(pgdir, va, access)!=0){ // 准备好va的页
+                return -1;
+            }
+            entry = walk_user_pte(pgdir, va, 0);
+        }
+        if(entry==NULL || (*entry&required)!=required){
+            return -1;
+        }
+
+        uintptr_t offset = va&(PAGE_SIZE-1);
+        uint32_t chunk = PAGE_SIZE-offset;
+        if(chunk > count){
+            chunk = count;
+        }
+        uint8_t *user = (uint8_t *)(pa2kva(get_pa(*entry))+offset);
+        if(access == _PAGE_WRITE){
+            memcpy(user, buffer, chunk); // access为write，从buffer拷贝
+        }else{
+            memcpy(buffer, user, chunk); // access为read，从user拷贝
+        }
+        va += chunk;
+        buffer += chunk;
+        count -= chunk;
+    }
+    return 0;
+}
+
+// 按块读取文件，调用者保证pos和count位于同一个块内
+static int read_file_piece(const fs_inode_t *node, uint64_t pos, uint32_t count){
+    uint32_t block = node->direct[pos/FS_BLOCK_SIZE]; // 读取pos所在的直接索引
+    if(!is_data_block(block) || read_block(block, &io)<0){
+        return -1;
+    }
+    memcpy(file_buffer, io.bytes+pos%FS_BLOCK_SIZE, count); // [pos, pos+count) 复制
+    return 0;
+}
+
+/**
+ * @brief 将file_buffer中的前count个字节写入文件偏移pos的位置
+ * 
+ * @param inode 目标文件inode号
+ * @param node 目标文件inode
+ * @param pos 偏移
+ * @param count 字节数
+ * @return int 正常返回为0
+ */
+static int write_file_piece(uint32_t inode, fs_inode_t *node, uint64_t pos, uint32_t count){
+    change_count = 0;
+    fs_inode_t next = *node;
+    uint32_t logical = pos/FS_BLOCK_SIZE;
+    uint32_t block = next.direct[logical];
+    int fresh = block==0;
+
+    if(fresh){ // 分配块
+        block = alloc_bit(FS_BLOCK_MAP, FS_DATA_START, FS_BLOCK_COUNT);
+        if(block == 0){
+            return -1;
+        }
+        next.direct[logical] = block;
+    }else if(!is_data_block(block)){
+        return -1;
+    }
+    fs_block_t *data = edit_block(block);
+    if(data == NULL){
+        return -1;
+    }
+    if(fresh){ // 新块先清空
+        memset(data, 0, sizeof(*data));
+    }
+    memcpy(data->bytes+pos%FS_BLOCK_SIZE, file_buffer, count);
+    if(pos+count > next.size){ // 更新inode信息
+        next.size = pos+count;
+    }
+    next.mtime = get_ticks();
+
+    if(stage_inode(inode, &next)<0 || commit_changes()<0){
+        return -1;
+    }
+    *node = next;
+    return 0;
+}
+
+// 文件IO，返回成功字节数
+static long file_io(long fd, uintptr_t buffer, long count, int writing){
+    fs_fd_t *file = get_file_fd(fd);
+    int access = writing ? FS_ACCESS_WRITE : FS_ACCESS_READ;
+    if(!fs_ready || file==NULL || !(file->access&access) || count<0){
+        return -1;
+    }
+    if(count == 0){
+        return 0;
+    }
+    if(buffer==0 || buffer>=USER_VA_LIMIT || (uint64_t)count>USER_VA_LIMIT-buffer){
+        return -1;
+    }
+    // 读入inode
+    fs_inode_t node;
+    if(read_inode(file->inode, &node)<0 || node.type!=FS_TYPE_FILE || node.size>FS_FILE_MAX){
+        return -1;
+    }
+
+    uint64_t *pos = writing ? &file->write_pos : &file->read_pos;
+    uint64_t limit = writing ? FS_FILE_MAX : node.size;
+    if(*pos >= limit){
+        return writing ? -1 : 0; // read pos > limit，读取到0字节
+    }
+
+    long done = 0;
+    while(done<count && *pos<limit){
+        // 按块处理
+        uint32_t chunk = FS_BLOCK_SIZE-*pos%FS_BLOCK_SIZE;
+        if((uint64_t)(count-done) < chunk){
+            chunk = (uint32_t)(count-done);
+        }
+        if(limit-*pos < chunk){
+            chunk = (uint32_t)(limit-*pos);
+        }
+
+        if(writing){
+            if(copy_file_user(file_buffer, buffer+done, chunk, _PAGE_READ)<0 || // write调用，从用户buffer读数据到file_buffer
+               write_file_piece(file->inode, &node, *pos, chunk)<0){
+                break;
+            }
+        }else if(read_file_piece(&node, *pos, chunk)<0 ||
+                 copy_file_user(file_buffer, buffer+done, chunk, _PAGE_WRITE)<0){ // read调用，将文件内容写入用户buffer
+            break;
+        }
+        *pos += chunk;
+        done += chunk;
+    }
+
+    return done>0 ? done : -1;
+}
+
+long do_read(long fd, uintptr_t user_buffer, long count){
+    return file_io(fd, user_buffer, count, 0);
+}
+
+long do_write(long fd, uintptr_t user_buffer, long count){
+    return file_io(fd, user_buffer, count, 1);
+}
+
+long do_cat(uintptr_t user_path){
+    address_space_t *space = current_running->space;
+    char path[FS_PATH_SIZE];
+    if(!fs_ready || space==NULL || copy_path(user_path, path)<0){
+        return -1;
+    }
+
+    fs_inode_t file;
+    if(lookup_file(path, space->cwd_inode, &file)<0 || !(file.mode&0444) || file.size>FS_FILE_MAX){
+        return -1;
+    }
+    char text[129];
+    uint32_t used = 0;
+    for(uint64_t pos=0; pos<file.size; ){
+        uint32_t count = FS_BLOCK_SIZE;
+        if(file.size-pos < count){
+            count = (uint32_t)(file.size-pos);
+        }
+        if(read_file_piece(&file, pos, count) < 0){ // 当前数据块读入file_buffer
+            return -1;
+        }
+        for(uint32_t i=0; i<count; ++i){
+            if(file_buffer[i] == 0){ // 跳过padding内容
+                continue;
+            }
+            text[used++] = (char)file_buffer[i];
+            if(used == sizeof(text)-1){ // buffer用完则先输出并清空
+                text[used] = '\0';
+                printk("%s", text);
+                used = 0;
+            }
+        }
+        pos += count;
+    }
+    if(used > 0){ // 末端处理
+        text[used] = '\0';
+        printk("%s", text);
+    }
+    return 0;
 }
