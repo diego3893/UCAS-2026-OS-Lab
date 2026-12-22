@@ -326,11 +326,15 @@ long do_mkfs(void){
         return -1;
     }
     unsigned pa = (unsigned)kva2pa((uintptr_t)&io);
-    if(bios_sd_read(pa, 1, FS_START_SECTOR) < 0){
+    ///////// 添加输出 ///////////
+    int rc = bios_sd_read(pa, 1, FS_START_SECTOR);
+    if(rc < 0){
+        printk("fs: read superblock sector=%u rc=%d\n", FS_START_SECTOR, rc);
         return -1;
     }
     fs_super_t super;
     memcpy((uint8_t *)&super, io.bytes, sizeof(super));
+    printk("fs: superblock magic=0x%x\n", super.magic);
     if(super.magic == FS_MAGIC){
         const uint8_t *expected = (const uint8_t *)&expected_super;
         for(uint32_t i=0; i<sizeof(super); ++i){
