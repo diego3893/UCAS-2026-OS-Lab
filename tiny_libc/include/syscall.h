@@ -51,5 +51,11 @@
 #define SYSCALL_MKDIR  68
 #define SYSCALL_RMDIR  69
 #define SYSCALL_LS     70
+#define SYSCALL_TOUCH 71
+#define SYSCALL_CAT   72
+#define SYSCALL_OPEN  73
+#define SYSCALL_READ  74
+#define SYSCALL_WRITE 75
+#define SYSCALL_CLOSE 76
 
 #endif

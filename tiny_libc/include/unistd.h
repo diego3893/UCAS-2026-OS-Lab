@@ -80,4 +80,15 @@ int sys_mkdir(const char *path);
 int sys_rmdir(const char *path);
 int sys_ls(const char *path);
 
+#define O_RDONLY 1
+#define O_WRONLY 2
+#define O_RDWR   3
+
+int sys_touch(const char *path);
+int sys_cat(const char *path);
+int sys_open(const char *path, int access);
+int sys_read(int fd, void *buffer, int count);
+int sys_write(int fd, const void *buffer, int count);
+int sys_close(int fd);
+
 #endif

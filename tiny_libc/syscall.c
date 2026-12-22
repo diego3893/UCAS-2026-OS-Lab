@@ -292,4 +292,28 @@ int sys_rmdir(const char *path){
 int sys_ls(const char *path){
     return invoke_syscall(SYSCALL_LS, (long)path, IGNORE, IGNORE, IGNORE, IGNORE);
 }
+
+int sys_touch(const char *path){
+    return invoke_syscall(SYSCALL_TOUCH, (long)path, IGNORE, IGNORE, IGNORE, IGNORE);
+}
+
+int sys_cat(const char *path){
+    return invoke_syscall(SYSCALL_CAT, (long)path, IGNORE, IGNORE, IGNORE, IGNORE);
+}
+
+int sys_open(const char *path, int access){
+    return invoke_syscall(SYSCALL_OPEN, (long)path, access, IGNORE, IGNORE, IGNORE);
+}
+
+int sys_read(int fd, void *buffer, int count){
+    return invoke_syscall(SYSCALL_READ, fd, (long)buffer, count, IGNORE, IGNORE);
+}
+
+int sys_write(int fd, const void *buffer, int count){
+    return invoke_syscall(SYSCALL_WRITE, fd, (long)buffer, count, IGNORE, IGNORE);
+}
+
+int sys_close(int fd){
+    return invoke_syscall(SYSCALL_CLOSE, fd, IGNORE, IGNORE, IGNORE, IGNORE);
+}
 /************************************************************/

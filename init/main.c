@@ -185,6 +185,12 @@ static void init_syscall(void)
     syscall[SYSCALL_MKDIR] = do_mkdir;
     syscall[SYSCALL_RMDIR] = do_rmdir;
     syscall[SYSCALL_LS] = do_ls;
+    syscall[SYSCALL_TOUCH] = do_touch;
+    syscall[SYSCALL_CAT] = do_cat;
+    syscall[SYSCALL_OPEN] = do_open;
+    syscall[SYSCALL_READ] = do_read;
+    syscall[SYSCALL_WRITE] = do_write;
+    syscall[SYSCALL_CLOSE] = do_close;
 }
 
 static long do_readch(void){
