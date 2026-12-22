@@ -1037,7 +1037,7 @@ long do_cat(uintptr_t user_path){
             return -1;
         }
         for(uint32_t i=0; i<count; ++i){
-            if(file_buffer[i] == 0){ // 跳过padding内容
+            if(file_buffer[i] == 0){ // 跳过 \0
                 continue;
             }
             text[used++] = (char)file_buffer[i];
