@@ -413,6 +413,18 @@ static void execute_command(char *line){
         return;
     }
 
+    if(strcmp(command, "touch")==0 || strcmp(command, "cat")==0){
+        if(count != 2){
+            printf("Usage: %s path\n", command);
+            return;
+        }
+        int result = strcmp(command, "touch")==0 ? sys_touch(tokens[1]) : sys_cat(tokens[1]);
+        if(result < 0){
+            printf("%s failed.\n", command);
+        }
+        return;
+    }
+
     printf("unknown command\n");
 }
 
