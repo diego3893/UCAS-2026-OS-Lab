@@ -31,6 +31,7 @@
 
 #include <type.h>
 #include <os/list.h>
+#include <os/fs.h>
 
 #define NUM_MAX_TASK 16
 #define EXEC_MAX_ARGC 16
@@ -72,6 +73,7 @@ typedef struct address_space{
     int dying; // 整个进程正在退出
     list_head waiters; // waitpid等待队列
     uint32_t cwd_inode;
+    fs_fd_t files[FS_FD_COUNT];
 }address_space_t;
 
 /* Process Control Block */
