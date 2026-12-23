@@ -381,11 +381,15 @@ static void execute_command(char *line){
     }
 
     if(strcmp(command, "ls") == 0){
-        if(count > 2){
-            printf("Usage: ls [path]\n");
+        int detail = count>=2 && strcmp(tokens[1], "-l")==0;
+        int path_index = detail ? 2 : 1;
+        if(count > path_index+1){
+            printf("Usage: ls [-l] [path]\n");
             return;
         }
-        if(sys_ls(count==2 ? tokens[1] : NULL) < 0){
+        const char *path = count>path_index ? tokens[path_index] : NULL;
+        int result = detail ? sys_ls_long(path) : sys_ls(path);
+        if(result < 0){
             printf("ls failed.\n");
         }
         return;
@@ -421,6 +425,28 @@ static void execute_command(char *line){
         int result = strcmp(command, "touch")==0 ? sys_touch(tokens[1]) : sys_cat(tokens[1]);
         if(result < 0){
             printf("%s failed.\n", command);
+        }
+        return;
+    }
+
+    if(strcmp(command, "ln") == 0){
+        if(count != 3){
+            printf("Usage: ln old_path new_path\n");
+            return;
+        }
+        if(sys_ln(tokens[1], tokens[2]) < 0){
+            printf("ln failed.\n");
+        }
+        return;
+    }
+
+    if(strcmp(command, "rm") == 0){
+        if(count != 2){
+            printf("Usage: rm path\n");
+            return;
+        }
+        if(sys_rm(tokens[1]) < 0){
+            printf("rm failed.\n");
         }
         return;
     }
