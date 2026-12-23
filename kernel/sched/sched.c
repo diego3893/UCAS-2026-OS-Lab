@@ -819,7 +819,7 @@ static void terminate_process(pcb_t *task){
 
     if(space->live == 0){
         space->dying = 1;
-
+        fs_close_all(space->files);
         while(!list_empty(&space->waiters)){
             do_unblock(space->waiters.next);
         }
