@@ -12,7 +12,7 @@ long do_statfs(void);
 long do_cd(uintptr_t user_path);
 long do_mkdir(uintptr_t user_path);
 long do_rmdir(uintptr_t user_path);
-long do_ls(uintptr_t user_path);
+long do_ls(uintptr_t user_path, long detail);
 
 #define FS_FD_COUNT 16
 
@@ -24,6 +24,7 @@ typedef struct{
     long access;
     uint64_t read_pos;
     uint64_t write_pos;
+    int last_write; // 最近一次成功的读写是否为写，实现SEEK_CUR
 }fs_fd_t;
 
 long do_touch(uintptr_t user_path);
@@ -32,5 +33,10 @@ long do_open(uintptr_t user_path, long access);
 long do_read(long fd, uintptr_t user_buffer, long count);
 long do_write(long fd, uintptr_t user_buffer, long count);
 long do_close(long fd);
+
+long do_ln(uintptr_t old_path, uintptr_t new_path);
+long do_rm(uintptr_t user_path);
+long do_lseek(long fd, long offset, long whence);
+void fs_close_all(fs_fd_t files[FS_FD_COUNT]);
 
 #endif
