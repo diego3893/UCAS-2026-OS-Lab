@@ -191,6 +191,9 @@ static void init_syscall(void)
     syscall[SYSCALL_READ] = do_read;
     syscall[SYSCALL_WRITE] = do_write;
     syscall[SYSCALL_CLOSE] = do_close;
+    syscall[SYSCALL_LN] = do_ln;
+    syscall[SYSCALL_RM] = do_rm;
+    syscall[SYSCALL_LSEEK] = do_lseek;
 }
 
 static long do_readch(void){

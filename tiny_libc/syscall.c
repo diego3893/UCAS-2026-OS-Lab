@@ -316,4 +316,20 @@ int sys_write(int fd, const void *buffer, int count){
 int sys_close(int fd){
     return invoke_syscall(SYSCALL_CLOSE, fd, IGNORE, IGNORE, IGNORE, IGNORE);
 }
+
+int sys_ln(const char *old_path, const char *new_path){
+    return invoke_syscall(SYSCALL_LN, (long)old_path, (long)new_path, IGNORE, IGNORE, IGNORE);
+}
+
+int sys_rm(const char *path){
+    return invoke_syscall(SYSCALL_RM, (long)path, IGNORE, IGNORE, IGNORE, IGNORE);
+}
+
+int sys_lseek(int fd, int offset, int whence){
+    return invoke_syscall(SYSCALL_LSEEK, fd, offset, whence, IGNORE, IGNORE);
+}
+
+int sys_ls_long(const char *path){
+    return invoke_syscall(SYSCALL_LS, (long)path, 1, IGNORE, IGNORE, IGNORE);
+}
 /************************************************************/

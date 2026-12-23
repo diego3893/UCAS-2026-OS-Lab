@@ -57,5 +57,8 @@
 #define SYSCALL_READ  74
 #define SYSCALL_WRITE 75
 #define SYSCALL_CLOSE 76
+#define SYSCALL_LN    77
+#define SYSCALL_RM    78
+#define SYSCALL_LSEEK 79
 
 #endif

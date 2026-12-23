@@ -91,4 +91,13 @@ int sys_read(int fd, void *buffer, int count);
 int sys_write(int fd, const void *buffer, int count);
 int sys_close(int fd);
 
+#define SEEK_SET 0
+#define SEEK_CUR 1
+#define SEEK_END 2
+
+int sys_ln(const char *old_path, const char *new_path);
+int sys_rm(const char *path);
+int sys_lseek(int fd, int offset, int whence);
+int sys_ls_long(const char *path);
+
 #endif
