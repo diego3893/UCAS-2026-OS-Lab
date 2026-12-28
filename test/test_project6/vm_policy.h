@@ -7,18 +7,22 @@
 #define VM_PATH "/proc/sys/vm"
 #define VM_SIZE 128U
 
-static inline int vm_apply_text(const char text[VM_SIZE]){
+static inline int vm_apply_bytes(const char *text, int length){
     int fd = sys_open(VM_PATH, O_WRONLY);
     if(fd < 0){
         return -1;
     }
 
-    int written = sys_write(fd, text, (int)VM_SIZE);
+    int written = sys_write(fd, text, length);
     sys_close(fd);
-    if(written != (int)VM_SIZE){
+    if(written != length){
         return -1;
     }
     return sys_vm_apply();
+}
+
+static inline int vm_apply_text(const char text[VM_SIZE]){
+    return vm_apply_bytes(text, (int)VM_SIZE);
 }
 
 static inline int vm_set_policy(int through, const char *seconds){
@@ -35,9 +39,8 @@ static inline int vm_set_policy(int through, const char *seconds){
     strcpy(text, prefix);
     strcpy(text+prefix_length, seconds);
     size_t end = prefix_length+seconds_length;
-    memset(text+end, ' ', sizeof(text)-end);
-    text[sizeof(text)-1] = '\n';
-    return vm_apply_text(text);
+    text[end] = '\n';
+    return vm_apply_bytes(text, (int)(end+1));
 }
 
 #endif

@@ -1688,12 +1688,16 @@ static int read_vm(int *policy, uint32_t *seconds){
     char path[] = "/proc/sys/vm";
     fs_inode_t node;
 
-    if(lookup_file(path, FS_ROOT_INODE, &node)<0 || node.size==0 ||
-       node.size>FS_VM_SIZE || read_file_piece(&node, 0, (uint32_t)node.size)<0){
+    if(lookup_file(path, FS_ROOT_INODE, &node)<0 || node.size==0){
         return -1;
     }
 
-    file_buffer[node.size] = '\0';
+    // 只读取配置前缀，第二行结束后的旧内容不参与解析
+    uint32_t length = node.size>FS_VM_SIZE ? FS_VM_SIZE : (uint32_t)node.size;
+    if(read_file_piece(&node, 0, length) < 0){
+        return -1;
+    }
+    file_buffer[length] = '\0';
     const char *p = (const char *)file_buffer;
     const char policy_key[] = "page_cache_policy = ";
     const char freq_key[] = "write_back_freq = ";
@@ -1729,10 +1733,12 @@ static int read_vm(int *policy, uint32_t *seconds){
             return -1;
         }
     }
-    while(*p==' ' || *p=='\t' || *p=='\r' || *p=='\n'){
+    while(*p==' ' || *p=='\t' || *p=='\r'){
         ++p;
     }
-    if(value==0 || *p!='\0'){
+    // 没有换行时必须确实到达文件末尾，不能把读取上限当成行尾
+    int at_eof = length==node.size && p==(const char *)file_buffer+length;
+    if(value==0 || (*p!='\n' && !at_eof)){
         return -1;
     }
 
