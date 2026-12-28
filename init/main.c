@@ -195,6 +195,7 @@ static void init_syscall(void)
     syscall[SYSCALL_RM] = do_rm;
     syscall[SYSCALL_LSEEK] = do_lseek;
     syscall[SYSCALL_VM_APPLY] = do_vm_apply;
+    syscall[SYSCALL_SYNC] = do_sync;
 }
 
 static long do_readch(void){

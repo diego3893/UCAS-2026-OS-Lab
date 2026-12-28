@@ -41,5 +41,6 @@ void fs_close_all(fs_fd_t files[FS_FD_COUNT]);
 
 void fs_timer(void);
 long do_vm_apply(void);
+long do_sync(void);
 
 #endif

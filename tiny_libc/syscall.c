@@ -336,4 +336,8 @@ int sys_ls_long(const char *path){
 int sys_vm_apply(void){
     return invoke_syscall(SYSCALL_VM_APPLY, IGNORE, IGNORE, IGNORE, IGNORE, IGNORE);
 }
+
+int sys_sync(void){
+    return invoke_syscall(SYSCALL_SYNC, IGNORE, IGNORE, IGNORE, IGNORE, IGNORE);
+}
 /************************************************************/

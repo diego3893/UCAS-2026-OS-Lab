@@ -368,6 +368,17 @@ static void execute_command(char *line){
     }
 
     //////////// fs
+    if(strcmp(command, "sync") == 0){
+        if(count != 1){
+            printf("Usage: sync\n");
+            return;
+        }
+        if(sys_sync() < 0){
+            printf("sync failed.\n");
+        }
+        return;
+    }
+
     if(strcmp(command, "mkfs")==0 || strcmp(command, "statfs")==0){
         if(count != 1){
             printf("Usage: %s\n", command);

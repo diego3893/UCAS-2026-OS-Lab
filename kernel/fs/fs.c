@@ -229,6 +229,14 @@ static int flush_cache(uint32_t budget){
     return cache_dirty>0 ? 1 : 0;
 }
 
+// 同步所有脏数据块和元数据块，保留当前策略及定时写回时间。
+long do_sync(void){
+    if(!fs_ready){
+        return -1;
+    }
+    return flush_cache(FS_CACHE_SLOTS)==0 ? 0 : -1;
+}
+
 // 获取下一次刷新cache的定时器
 static void schedule_flush(void){
     flush_due = get_ticks()+(uint64_t)write_back_freq*time_base;

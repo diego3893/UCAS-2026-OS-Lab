@@ -101,5 +101,6 @@ int sys_lseek(int fd, int offset, int whence);
 int sys_ls_long(const char *path);
 
 int sys_vm_apply(void);
+int sys_sync(void);
 
 #endif
