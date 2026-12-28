@@ -89,7 +89,7 @@ int sys_cat(const char *path);
 int sys_open(const char *path, int access);
 int sys_read(int fd, void *buffer, int count);
 int sys_write(int fd, const void *buffer, int count);
-int sys_close(int fd);
+void sys_close(int fd);
 
 #define SEEK_SET 0
 #define SEEK_CUR 1

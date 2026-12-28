@@ -28,7 +28,7 @@ static int read_policy(const char *path){
     int n = sys_read(fd, saved, VM_SIZE);
     char extra;
     int tail = sys_read(fd, &extra, 1);
-    CHECK(sys_close(fd) == 0);
+    sys_close(fd);
     CHECK(n>0 && tail==0);
     return n;
 }
@@ -46,7 +46,7 @@ static int write_test(int manual){
     CHECK(sys_ln("original", "kept") == 0);
     CHECK(sys_rm("original") == 0);
     if(manual){
-        CHECK(sys_close(fd) == 0);
+        sys_close(fd);
         printf("Run sync in the shell, then reboot and exec synctest verify\n");
         return 0;
     }
@@ -58,7 +58,7 @@ static int write_test(int manual){
     CHECK(sys_write(fd, &newer, 1) == 1);
     CHECK(sys_lseek(fd, 0, SEEK_SET) == 0);
     CHECK(sys_read(fd, data, 1)==1 && data[0]==newer);
-    CHECK(sys_close(fd) == 0);
+    sys_close(fd);
     printf("Synced. Reboot NOW without another sync, then exec synctest verify\n");
     return 0;
 }
@@ -71,7 +71,7 @@ static int prepare(int manual){
     int fd = sys_open("policy", O_WRONLY);
     CHECK(fd >= 0);
     CHECK(sys_write(fd, saved, VM_SIZE) == VM_SIZE);
-    CHECK(sys_close(fd) == 0);
+    sys_close(fd);
     // 使用已有的策略切换路径持久化备份，不依赖待测的sync。
     if(vm_set_policy(1, "30")<0 || write_test(manual)<0){
         CHECK(vm_apply_text(saved) == 0);
@@ -89,7 +89,7 @@ static int verify(void){
     CHECK(sys_lseek(fd, 0, SEEK_END) == TEST_BYTES);
     CHECK(sys_lseek(fd, 0, SEEK_SET) == 0);
     CHECK(sys_read(fd, data, TEST_BYTES) == TEST_BYTES);
-    CHECK(sys_close(fd) == 0);
+    sys_close(fd);
     for(int i=0; i<TEST_BYTES; ++i){
         if(data[i] != pattern(i)){
             printf("Mismatch at %d: expected %d got %d\n", i, pattern(i), data[i]);

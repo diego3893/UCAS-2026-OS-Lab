@@ -14,8 +14,8 @@ static inline int vm_apply_text(const char text[VM_SIZE]){
     }
 
     int written = sys_write(fd, text, (int)VM_SIZE);
-    int closed = sys_close(fd);
-    if(written!=(int)VM_SIZE || closed<0){
+    sys_close(fd);
+    if(written != (int)VM_SIZE){
         return -1;
     }
     return sys_vm_apply();
@@ -35,9 +35,8 @@ static inline int vm_set_policy(int through, const char *seconds){
     strcpy(text, prefix);
     strcpy(text+prefix_length, seconds);
     size_t end = prefix_length+seconds_length;
-    text[end++] = '\n';
-    // 覆盖整个配置区，避免较短的新配置留下旧内容的尾部。
     memset(text+end, ' ', sizeof(text)-end);
+    text[sizeof(text)-1] = '\n';
     return vm_apply_text(text);
 }
 

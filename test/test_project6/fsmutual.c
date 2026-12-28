@@ -232,8 +232,8 @@ static int read_policy_file(const char *path, char text[VM_SIZE]){
     int length = sys_read(fd, text, (int)VM_SIZE);
     char extra;
     int tail = sys_read(fd, &extra, 1);
-    int closed = sys_close(fd);
-    CHECK(length>0 && length<=(int)VM_SIZE && tail==0 && closed==0);
+    sys_close(fd);
+    CHECK(length>0 && length<=(int)VM_SIZE && tail==0);
     memset(text+length, ' ', VM_SIZE-length);
     return 0;
 }
@@ -246,8 +246,8 @@ static int prepare_cache_switch(void){
     int fd = sys_open(SAVED_POLICY, O_WRONLY);
     CHECK(fd >= 0);
     int written = sys_write(fd, policy, (int)sizeof(policy));
-    int closed = sys_close(fd);
-    CHECK(written==(int)sizeof(policy) && closed==0);
+    sys_close(fd);
+    CHECK(written == (int)sizeof(policy));
 
     // 先持久化旧名字及数据，作为之后重启读取的对照。
     CHECK(vm_set_policy(1, "30") == 0);

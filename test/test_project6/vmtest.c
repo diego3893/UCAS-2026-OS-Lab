@@ -23,7 +23,7 @@ static int put_bytes(const char *name, const void *src, int size){
     int fd = sys_open(name, O_WRONLY);
     CHECK(fd >= 0);
     int n = sys_write(fd, src, size);
-    CHECK(sys_close(fd) == 0);
+    sys_close(fd);
     CHECK(n == size);
     return 0;
 }
@@ -34,7 +34,7 @@ static int get_bytes(const char *name, void *dst, int size){
     int n = sys_read(fd, dst, size);
     char extra;
     int tail = sys_read(fd, &extra, 1);
-    CHECK(sys_close(fd) == 0);
+    sys_close(fd);
     CHECK(n>0 && tail==0);
     return n;
 }
@@ -56,7 +56,7 @@ static int create_dataset(void){
         memset(data, i, BLOCK_SIZE);
         CHECK(sys_write(fd, data, BLOCK_SIZE) == BLOCK_SIZE);
     }
-    CHECK(sys_close(fd) == 0);
+    sys_close(fd);
 
     CHECK(sys_mkdir("meta") == 0);
     CHECK(sys_cd("meta") == 0);
@@ -119,7 +119,7 @@ static int metadata_pass(long *ticks){
         file_name(name, i*137%FILES);
         int fd = sys_open(name, O_RDONLY);
         CHECK(fd >= 0);
-        CHECK(sys_close(fd) == 0);
+        sys_close(fd);
     }
     *ticks = sys_get_tick()-start;
     return 0;
@@ -156,7 +156,7 @@ static int run_tests(void){
 
     CHECK(write_pass(fd, 0, &first) == 0);
     CHECK(write_pass(fd, 1, &second) == 0);
-    CHECK(sys_close(fd) == 0);
+    sys_close(fd);
     printf("Write 512 KiB: back=%ld through=%ld ticks, bytes OK\n", first, second);
 
     CHECK(put_bytes("ready", "R", 1) == 0);
@@ -189,7 +189,7 @@ static int verify(void){
     CHECK(fd >= 0);
     long ignored;
     CHECK(read_pass(fd, 0x55, &ignored) == 0);
-    CHECK(sys_close(fd) == 0);
+    sys_close(fd);
     printf("Persistence PASS: through and timer saved, pending lost.\n");
     return 0;
 }

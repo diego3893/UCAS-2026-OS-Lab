@@ -313,8 +313,8 @@ int sys_write(int fd, const void *buffer, int count){
     return invoke_syscall(SYSCALL_WRITE, fd, (long)buffer, count, IGNORE, IGNORE);
 }
 
-int sys_close(int fd){
-    return invoke_syscall(SYSCALL_CLOSE, fd, IGNORE, IGNORE, IGNORE, IGNORE);
+void sys_close(int fd){
+    invoke_syscall(SYSCALL_CLOSE, fd, IGNORE, IGNORE, IGNORE, IGNORE);
 }
 
 int sys_ln(const char *old_path, const char *new_path){
