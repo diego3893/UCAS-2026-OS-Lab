@@ -1371,7 +1371,10 @@ static long file_io(long fd, uintptr_t buffer, long count, int writing){
         if(limit-*pos < chunk){
             chunk = (uint32_t)(limit-*pos);
         }
-
+        uint32_t page_left = PAGE_SIZE-((buffer+done)&(PAGE_SIZE-1)); // 在当前页中的剩余数
+        if(!writing && chunk>page_left){
+            chunk = page_left;
+        }
         if(writing){
             if(copy_file_user(file_buffer, buffer+done, chunk, _PAGE_READ)<0 || // write调用，从用户buffer读数据到file_buffer
                write_file_piece(file->inode, &node, *pos, chunk)<0){
@@ -1732,12 +1735,15 @@ static int read_vm(int *policy, uint32_t *seconds){
 
 // 根据vm文件设置cache
 static int finish_mount(void){
-    if(ensure_vm() < 0){
-        return -1;
-    }
     int policy = FS_WRITE_BACK;
     uint32_t seconds = 30;
-    if(read_vm(&policy, &seconds) < 0){
+    if(ensure_vm() < 0){ // vm读取失败就用默认配置，避免挂载失败
+        change_count = 0;
+        if(!fs_allowed){
+            return -1;
+        }
+        printk("fs: cannot prepare /proc/sys/vm, using defaults\n");
+    }else if(read_vm(&policy, &seconds) < 0){
         printk("fs: invalid /proc/sys/vm, using defaults\n");
     }
     page_cache_policy = policy;
