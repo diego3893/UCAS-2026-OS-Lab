@@ -332,4 +332,8 @@ int sys_lseek(int fd, int offset, int whence){
 int sys_ls_long(const char *path){
     return invoke_syscall(SYSCALL_LS, (long)path, 1, IGNORE, IGNORE, IGNORE);
 }
+
+int sys_vm_apply(void){
+    return invoke_syscall(SYSCALL_VM_APPLY, IGNORE, IGNORE, IGNORE, IGNORE, IGNORE);
+}
 /************************************************************/

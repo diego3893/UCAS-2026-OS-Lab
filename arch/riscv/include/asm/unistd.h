@@ -56,5 +56,6 @@
 #define SYSCALL_LN    77
 #define SYSCALL_RM    78
 #define SYSCALL_LSEEK 79
+#define SYSCALL_VM_APPLY 80
 
 #endif
