@@ -11,6 +11,7 @@
 #include <os/mm.h>
 #include <os/net.h>
 #include <plic.h>
+#include <os/fs.h>
 
 handler_t irq_table[IRQC_COUNT];
 handler_t exc_table[EXCC_COUNT];
@@ -62,6 +63,7 @@ void handle_irq_timer(regs_context_t *regs, uint64_t stval, uint64_t scause)
     if(get_current_cpu_id() == 0){
         net_poll_tx();
         net_poll_rx();
+        fs_timer();
     }
     bios_set_timer(get_ticks()+TIMER_INTERVAL);
     if(current_running->pid!=0 && current_running->ticks_left>1){
