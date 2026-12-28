@@ -2,8 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
-
-#define VM_SIZE 128U
+#include "vm_policy.h"
 
 int main(int argc, char *argv[]){
     if(argc!=3 || (strcmp(argv[1], "back")!=0 && strcmp(argv[1], "through")!=0)){
@@ -28,27 +27,7 @@ int main(int argc, char *argv[]){
         return 1;
     }
 
-    const char *prefix = strcmp(argv[1], "back")==0
-        ? "page_cache_policy = write back\nwrite_back_freq = "
-        : "page_cache_policy = write through\nwrite_back_freq = ";
-    char text[VM_SIZE];
-
-    strcpy(text, prefix);
-    char *end = text+strlen(text);
-    strcpy(end, argv[2]);
-    end += strlen(argv[2]);
-    *end++ = '\n';
-    memset(end, ' ', sizeof(text)-(end-text));
-
-    int fd = sys_open("/proc/sys/vm", O_WRONLY);
-    if(fd < 0){
-        printf("Cannot open /proc/sys/vm.\n");
-        return 1;
-    }
-
-    int written = sys_write(fd, text, (int)sizeof(text));
-    int closed = sys_close(fd);
-    if(written!=(int)sizeof(text) || closed<0 || sys_vm_apply()<0){
+    if(vm_set_policy(strcmp(argv[1], "through")==0, argv[2]) < 0){
         printf("Cannot apply cache policy.\n");
         return 1;
     }

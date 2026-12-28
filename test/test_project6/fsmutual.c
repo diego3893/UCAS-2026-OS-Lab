@@ -1,6 +1,8 @@
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
+#include "vm_policy.h"
 
 #define TEST_DIRECTORY "p6mutual"
 #define BLOCK_BYTES 4096
@@ -8,6 +10,10 @@
 #define INDEX_ENTRIES (BLOCK_BYTES/sizeof(uint32_t))
 #define IO_BYTES (2*BLOCK_BYTES+1)
 #define LARGE_OFFSET (128*1024*1024)
+#define CACHE_CASE 7
+#define SAVED_POLICY "switch.vm"
+#define OLD_NAME "switch.old"
+#define NEW_NAME "switch.new"
 
 #define CHECK(condition) do{ \
     if(!(condition)){ \
@@ -220,6 +226,75 @@ static int sparse_file(void){
     return 0;
 }
 
+static int read_policy_file(const char *path, char text[VM_SIZE]){
+    int fd = sys_open(path, O_RDONLY);
+    CHECK(fd >= 0);
+    int length = sys_read(fd, text, (int)VM_SIZE);
+    char extra;
+    int tail = sys_read(fd, &extra, 1);
+    int closed = sys_close(fd);
+    CHECK(length>0 && length<=(int)VM_SIZE && tail==0 && closed==0);
+    memset(text+length, ' ', VM_SIZE-length);
+    return 0;
+}
+
+// 7. 在写回模式下反复修改数据和目录项，再切到写透。
+static int prepare_cache_switch(void){
+    char policy[VM_SIZE];
+    CHECK(read_policy_file(VM_PATH, policy) == 0);
+    CHECK(sys_touch(SAVED_POLICY) == 0);
+    int fd = sys_open(SAVED_POLICY, O_WRONLY);
+    CHECK(fd >= 0);
+    int written = sys_write(fd, policy, (int)sizeof(policy));
+    int closed = sys_close(fd);
+    CHECK(written==(int)sizeof(policy) && closed==0);
+
+    // 先持久化旧名字及数据，作为之后重启读取的对照。
+    CHECK(vm_set_policy(1, "30") == 0);
+    CHECK(sys_touch(OLD_NAME) == 0);
+    CHECK(write_marker(OLD_NAME, 'A') == 0);
+    CHECK(check_marker(OLD_NAME, 'A') == 0);
+
+    // 延长周期写回间隔，使本轮脏块由策略切换刷盘。
+    CHECK(vm_set_policy(0, "3600") == 0);
+    CHECK(sys_ln(OLD_NAME, NEW_NAME) == 0);
+    CHECK(sys_rm(OLD_NAME) == 0);
+    CHECK(sys_open(OLD_NAME, O_RDONLY) < 0);
+    CHECK(check_marker(NEW_NAME, 'A') == 0);
+    CHECK(write_marker(NEW_NAME, 'B') == 0);
+
+    // 重用刚删除的名字，检查它和保留下来的文件各自读取正确。
+    CHECK(sys_touch(OLD_NAME) == 0);
+    CHECK(write_marker(OLD_NAME, 'X') == 0);
+    CHECK(check_marker(OLD_NAME, 'X') == 0);
+    CHECK(check_marker(NEW_NAME, 'B') == 0);
+    CHECK(sys_rm(OLD_NAME) == 0);
+    CHECK(sys_open(OLD_NAME, O_RDONLY) < 0);
+    CHECK(write_marker(NEW_NAME, 'C') == 0);
+    CHECK(check_marker(NEW_NAME, 'C') == 0);
+
+    CHECK(vm_set_policy(1, "30") == 0);
+    return 0;
+}
+
+// 重启后运行这一阶段，从重新挂载的文件系统核对目录项和最终内容。
+static int verify_cache_switch(void){
+    CHECK(sys_cd(TEST_DIRECTORY) == 0);
+    CHECK(sys_open(OLD_NAME, O_RDONLY) < 0);
+    CHECK(check_marker(NEW_NAME, 'C') == 0);
+
+    char policy[VM_SIZE];
+    CHECK(read_policy_file(SAVED_POLICY, policy) == 0);
+    CHECK(sys_rm(NEW_NAME) == 0);
+    CHECK(sys_rm(SAVED_POLICY) == 0);
+    CHECK(sys_cd("..") == 0);
+    CHECK(sys_rmdir(TEST_DIRECTORY) == 0);
+    CHECK(vm_apply_text(policy) == 0);
+
+    printf("CASE 7 assertions passed after restart\n");
+    return 0;
+}
+
 int main(int argc, char *argv[]){
     static const struct{
         const char *name;
@@ -230,14 +305,19 @@ int main(int argc, char *argv[]){
         {"invalid operations", invalid_operations},
         {"directory paths", directory_paths},
         {"hard links", hard_links},
-        {"large sparse file", sparse_file}
+        {"large sparse file", sparse_file},
+        {"cache consistency and policy switch", prepare_cache_switch}
     };
+
+    if(argc==2 && strcmp(argv[1], "verify")==0){
+        return verify_cache_switch()<0 ? 1 : 0;
+    }
 
     int first = 0;
     int end = (int)(sizeof(cases)/sizeof(cases[0]));
     if(argc > 1){
         if(argc!=2 || argv[1][0]<'1' || argv[1][0]>'0'+end || argv[1][1]!='\0'){
-            printf("Usage: fsmutual [1-6]\n");
+            printf("Usage: fsmutual [1-7|verify]\n");
             return 1;
         }
         first = argv[1][0]-'1';
@@ -255,6 +335,14 @@ int main(int argc, char *argv[]){
         if(cases[i].run() < 0){
             printf("CASE %d failed; see %s for remaining files.\n", i+1, TEST_DIRECTORY);
             return 1;
+        }
+        if(i+1 == CACHE_CASE){
+            if(first+1 < CACHE_CASE){
+                printf("Compare statfs before/after counts for cases 2, 5 and 6.\n");
+            }
+            printf("CASE 7 prepared. Restart using the same disk.\n");
+            printf("From the same directory, run: exec fsmutual verify\n");
+            return 0;
         }
         printf("CASE %d assertions passed\n", i+1);
     }
