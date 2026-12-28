@@ -104,7 +104,7 @@ static int change_count;
 static int fs_allowed; // 能否使用，若恢复失败则为0
 static int fs_ready; // 是否成功加载
 
-static int read_block(uint32_t block, fs_block_t *buffer){
+static int disk_read_block(uint32_t block, fs_block_t *buffer){
     if(block >= FS_BLOCK_COUNT){
         return -1;
     }
@@ -120,6 +120,127 @@ static int write_block(uint32_t block, const fs_block_t *buffer){
     unsigned sector = FS_START_SECTOR+block*FS_BLOCK_SECTORS;
     unsigned pa = (unsigned)kva2pa((uintptr_t)buffer);
     return bios_sd_write(pa, FS_BLOCK_SECTORS, sector)<0 ? -1 : 0;
+}
+
+#define FS_CACHE_SLOTS 4096U
+
+typedef struct{
+    fs_block_t *data; // 指向块
+    uint32_t block; // 块号
+    int valid;
+    int dirty;
+} fs_cache_entry_t;
+
+static fs_cache_entry_t cache[FS_CACHE_SLOTS];
+static uint32_t cache_dirty; // 还有多少缓存块未写回
+static uint32_t flush_cursor; // 当前扫描缓存的光标
+static int cache_online; // 是否启用cache
+static uint64_t flush_due; // cache刷新时间
+
+enum { FS_WRITE_THROUGH, FS_WRITE_BACK };
+static int page_cache_policy = FS_WRITE_THROUGH;
+static uint32_t write_back_freq = 30;
+
+/**
+ * @brief 查找cache槽位
+ * 
+ * @param block 块号
+ * @param fill 是否分配
+ * @return fs_cache_entry_t* 找到的cache槽位
+ */
+static fs_cache_entry_t *cache_entry(uint32_t block, int fill){
+    if(!cache_online || block>=FS_BLOCK_COUNT){
+        return NULL;
+    }
+    uint32_t first = (block*2654435761U)>>(32-12); // 乘一个哈希乘法常数，分散查找起始点
+    for(uint32_t i=0; i<FS_CACHE_SLOTS; ++i){
+        fs_cache_entry_t *entry = &cache[(first+i)&(FS_CACHE_SLOTS-1)];
+        if(entry->valid){
+            if(entry->block == block){
+                return entry;
+            }
+            continue;
+        }
+        if(!fill){
+            return NULL;
+        }
+        if(entry->data == NULL){
+            entry->data = (fs_block_t *)allocPage(1);
+        }
+        if(entry->data==NULL || disk_read_block(block, entry->data)<0){
+            return NULL;
+        }
+        entry->block = block;
+        entry->valid = 1;
+        entry->dirty = 0;
+        return entry;
+    }
+    return NULL;
+}
+
+static int read_block(uint32_t block, fs_block_t *buffer){
+    fs_cache_entry_t *entry = cache_entry(block, 1);
+    if(entry == NULL){ // 无有效槽位直接从磁盘读取
+        return disk_read_block(block, buffer);
+    }
+    memcpy(buffer->bytes, entry->data->bytes, FS_BLOCK_SIZE);
+    return 0;
+}
+
+/**
+ * @brief 将buffer的修改传给cache
+ * 
+ * @param block 块号
+ * @param data buffer的数据
+ * @param dirty 是否有修改
+ */
+static void update_cache(uint32_t block, const fs_block_t *data, int dirty){
+    fs_cache_entry_t *entry = cache_entry(block, 0);
+    if(entry == NULL){
+        return;
+    }
+    memcpy(entry->data->bytes, data->bytes, FS_BLOCK_SIZE);
+    if(dirty && !entry->dirty){
+        entry->dirty = 1;
+        ++cache_dirty;
+    }
+}
+
+/**
+ * @brief 刷新至多budge个脏块
+ * 
+ * @param budget 刷新块上限
+ * @return int 返回0表示没有脏块，1表示下一批继续，-1表示SD写入失败
+ */
+static int flush_cache(uint32_t budget){
+    for(uint32_t scanned=0; scanned<FS_CACHE_SLOTS && budget>0 && cache_dirty>0; ++scanned){
+        fs_cache_entry_t *entry = &cache[flush_cursor];
+        flush_cursor = (flush_cursor+1)&(FS_CACHE_SLOTS-1);
+        if(!entry->dirty){
+            continue;
+        }
+        if(write_block(entry->block, entry->data) < 0){
+            return -1;
+        }
+        entry->dirty = 0;
+        --cache_dirty;
+        --budget;
+    }
+    return cache_dirty>0 ? 1 : 0;
+}
+
+// 获取下一次刷新cache的定时器
+static void schedule_flush(void){
+    flush_due = get_ticks()+(uint64_t)write_back_freq*time_base;
+}
+
+void fs_timer(void){
+    if(!fs_ready || page_cache_policy!=FS_WRITE_BACK || get_ticks()<flush_due){
+        return;
+    }
+    if(flush_cache(4) != 1){ // 脏块处理未完成，不刷新定时器，这样每次时间中断都可以写回，不需要等完整周期
+        schedule_flush();
+    }
 }
 
 // 是否是数据区
@@ -156,6 +277,26 @@ static fs_block_t *edit_block(uint32_t block){
 
 // 写回一轮change buf
 static int commit_changes(void){
+    if(cache_online && page_cache_policy==FS_WRITE_BACK){ // 如果是写穿透，就直接写盘，然后更新cache
+        int cached = 0;
+        while(cached<change_count && cache_entry(change_blocks[cached], 1)!=NULL){
+            ++cached;
+        }
+        // 能全部分配到cache，就直接写入cache即可
+        if(cached == change_count){
+            for(int i=0; i<change_count; ++i){
+                update_cache(change_blocks[i], &changes[i], 1);
+            }
+            change_count = 0;
+            return 0;
+        }
+
+        // 缓存容不下整批修改时，先刷掉旧脏块，再走下面的直接写盘
+        if(flush_cache(FS_CACHE_SLOTS) != 0){
+            change_count = 0;
+            return -1;
+        }
+    }
     for(int i=0; i<change_count; ++i){
         if(write_block(change_blocks[i], &changes[i]) == 0){
             continue;
@@ -172,6 +313,10 @@ static int commit_changes(void){
         }
         return -1;
     }
+    for(int i=0; i<change_count; ++i){ // 保持缓存和磁盘内容一致
+        update_cache(change_blocks[i], &changes[i], 0);
+    }
+    change_count = 0;
     return 0;
 }
 
@@ -364,6 +509,7 @@ static int format_fs(void){
 }
 
 static int collect_unlinked_files(void);
+static int finish_mount(void);
 
 long do_mkfs(void){
     if(!fs_allowed){
@@ -390,10 +536,9 @@ long do_mkfs(void){
         if(read_dir_inode(FS_ROOT_INODE, &root) < 0){
             return -1;
         }
-        if(!fs_ready && collect_unlinked_files()<0){
+        if(!fs_ready && (collect_unlinked_files()<0 || finish_mount()<0)){
             return -1;
         }
-        fs_ready = 1;
         printk("fs: existing filesystem\n");
         return 0;
     }
@@ -401,10 +546,9 @@ long do_mkfs(void){
     if(fs_ready){
         return -1;
     }
-    if(format_fs() < 0){
+    if(format_fs()<0 || finish_mount()<0){
         return -1;
     }
-    fs_ready = 1;
     printk("fs: filesystem created\n");
     print_layout();
     return 0;
@@ -490,7 +634,7 @@ static int copy_path(uintptr_t va, char *path){
 }
 
 // 返回目录项中的inode号。0表示没有该名字，-1表示读盘或目录内容有误。
-static int find_name(const fs_inode_t *dir, const char *name, fs_dir_slot_t *found, fs_dir_slot_t *vacant){
+static int scan_name(const fs_inode_t *dir, const char *name, fs_dir_slot_t *found, fs_dir_slot_t *vacant){
     for(uint32_t i=0; i<FS_DIRECT_COUNT; ++i){
         uint32_t block = dir->direct[i];
         if(block == 0){
@@ -522,6 +666,59 @@ static int find_name(const fs_inode_t *dir, const char *name, fs_dir_slot_t *fou
     return 0;
 }
 
+#define FS_NAME_BUCKETS 1024U
+
+typedef struct{
+    uint32_t generation;
+    uint32_t parent;
+    uint32_t inode;
+    char name[FS_NAME_SIZE];
+} fs_name_entry_t; // 名字缓存，根据名字直接获得inode号以及父节点
+
+static fs_name_entry_t name_cache[FS_NAME_BUCKETS];
+static uint32_t name_generation = 1;
+
+static void forget_names(void){ // 全局代数+1，旧缓存失效
+    ++name_generation;
+    if(name_generation == 0){
+        memset(name_cache, 0, sizeof(name_cache));
+        name_generation = 1;
+    }
+}
+
+// 与scan name相比，多传入一个parent，用于计算哈希
+static int find_name(uint32_t parent, const fs_inode_t *dir, const char *name,
+                     fs_dir_slot_t *found, fs_dir_slot_t *vacant){
+    if(!cache_online || found!=NULL || vacant!=NULL){
+        return scan_name(dir, name, found, vacant);
+    }
+    uint32_t hash = parent;
+    for(const char *p=name; *p; ++p){
+        hash = hash*31U+(uint8_t)*p; // 计算哈希
+    }
+    fs_name_entry_t *entry = &name_cache[hash&(FS_NAME_BUCKETS-1)];
+    if(entry->generation==name_generation && entry->parent==parent && strcmp(entry->name, name)==0){ // hash hit
+        return (int)entry->inode;
+    }
+    //hash miss
+    int inode = scan_name(dir, name, NULL, NULL);
+    if(inode > 0){
+        entry->generation = name_generation;
+        entry->parent = parent;
+        entry->inode = (uint32_t)inode;
+        strcpy(entry->name, name);
+    }
+    return inode;
+}
+
+static int commit_directory_changes(void){
+    int result = commit_changes();
+    if(result == 0){
+        forget_names(); // write_file只调用commit_changes，不会触发缓存失效
+    }
+    return result;
+}
+
 // 解析路径，获取目标inode
 static int resolve_dir(const char *path, uint32_t cwd){
     uint32_t inode = *path=='/' ? FS_ROOT_INODE : cwd; // 判断绝对路径还是相对路径
@@ -543,7 +740,7 @@ static int resolve_dir(const char *path, uint32_t cwd){
         if(read_dir_inode(inode, &dir) < 0){
             return -1;
         }
-        int next = find_name(&dir, name, NULL, NULL); // 根据名字读取目录项的inode
+        int next = find_name(inode, &dir, name, NULL, NULL); // 根据名字读取目录项的inode
         if(next <= 0){
             return -1;
         }
@@ -590,18 +787,14 @@ long do_cd(uintptr_t user_path){
     return 0;
 }
 
-long do_mkdir(uintptr_t user_path){
-    address_space_t *space = current_running->space;
-    char path[FS_PATH_SIZE];
+// 从mkdir中抽出来的核心功能
+static long make_dir(char *path, uint32_t cwd){
     char *name;
-    if(!fs_ready || space==NULL || copy_path(user_path, path)<0){
-        return -1;
-    }
-
-    int parent_inode = resolve_parent(path, space->cwd_inode, &name);
+    int parent_inode = resolve_parent(path, cwd, &name);
     fs_inode_t parent;
     fs_dir_slot_t slot = {0};
-    if(parent_inode<0 || read_dir_inode((uint32_t)parent_inode, &parent)<0 || find_name(&parent, name, NULL, &slot)!=0){
+    if(parent_inode<0 || read_dir_inode((uint32_t)parent_inode, &parent)<0 
+        || find_name((uint32_t)parent_inode, &parent, name, NULL, &slot)!=0){
         // 保证父目录下没有name文件，slot保存空dentry槽位
         return -1;
     }
@@ -635,7 +828,16 @@ long do_mkdir(uintptr_t user_path){
     if(stage_inode(inode, &child)<0 || stage_inode((uint32_t)parent_inode, &parent)<0){
         return -1;
     }
-    return commit_changes();
+    return commit_directory_changes();
+}
+
+long do_mkdir(uintptr_t user_path){
+    address_space_t *space = current_running->space;
+    char path[FS_PATH_SIZE];
+    if(!fs_ready || space==NULL || copy_path(user_path, path)<0){
+        return -1;
+    }
+    return make_dir(path, space->cwd_inode);
 }
 
 static int block_has_entry(const fs_block_t *block, uint32_t first){
@@ -694,7 +896,7 @@ long do_rmdir(uintptr_t user_path){
         return -1;
     }
     fs_dir_slot_t slot;
-    int inode = find_name(&parent, name, &slot, NULL); // 父目录中查找name，slot指向name的dentry
+    int inode = find_name((uint32_t)parent_inode, &parent, name, &slot, NULL); // 父目录中查找name，slot指向name的dentry
     fs_inode_t child;
     if(inode<=(int)FS_ROOT_INODE || inode==parent_inode || read_dir_inode((uint32_t)inode, &child)<0 || !dir_is_empty(&child)){
         return -1;
@@ -728,24 +930,21 @@ long do_rmdir(uintptr_t user_path){
     if(free_bit(FS_INODE_MAP, (uint32_t)inode)<0 || stage_inode((uint32_t)inode, &empty)<0 || stage_inode((uint32_t)parent_inode, &parent)<0){
         return -1;
     }
-    return commit_changes();
+    return commit_directory_changes();
 }
 
-long do_touch(uintptr_t user_path){
-    address_space_t *space = current_running->space;
-    char path[FS_PATH_SIZE];
-    if(!fs_ready || space==NULL || copy_path(user_path, path)<0){
-        return -1;
-    }
+// 从touch中抽出来的核心功能
+static long create_file(char *path, uint32_t cwd){
     if(path[strlen(path)-1] == '/'){ // touch对象不能是目录
         return -1;
     }
 
     char *name;
-    int parent_inode = resolve_parent(path, space->cwd_inode, &name);
+    int parent_inode = resolve_parent(path, cwd, &name);
     fs_inode_t parent;
     fs_dir_slot_t slot = {0};
-    if(parent_inode<0 || read_dir_inode((uint32_t)parent_inode, &parent)<0 || find_name(&parent, name, NULL, &slot)!=0){ // slot为目录项空槽
+    if(parent_inode<0 || read_dir_inode((uint32_t)parent_inode, &parent)<0 
+        || find_name((uint32_t)parent_inode, &parent, name, NULL, &slot)!=0){ // slot为目录项空槽
         return -1;
     }
 
@@ -766,7 +965,16 @@ long do_touch(uintptr_t user_path){
     if(stage_inode(inode, &file)<0 || stage_inode((uint32_t)parent_inode, &parent)<0){ // 写回inode
         return -1;
     }
-    return commit_changes();
+    return commit_directory_changes();
+}
+
+long do_touch(uintptr_t user_path){
+    address_space_t *space = current_running->space;
+    char path[FS_PATH_SIZE];
+    if(!fs_ready || space==NULL || copy_path(user_path, path)<0){
+        return -1;
+    }
+    return create_file(path, space->cwd_inode);
 }
 
 // 寻找文件，返回inode
@@ -780,7 +988,7 @@ static int lookup_file(char *path, uint32_t cwd, fs_inode_t *file){
     if(parent_inode<0 || read_dir_inode((uint32_t)parent_inode, &parent)<0){
         return -1;
     }
-    int inode = find_name(&parent, name, NULL, NULL);
+    int inode = find_name((uint32_t)parent_inode, &parent, name, NULL, NULL);
     if(inode<=0 || read_inode((uint32_t)inode, file)<0 || file->type!=FS_TYPE_FILE){
         return -1;
     }
@@ -1279,7 +1487,7 @@ long do_ln(uintptr_t old_path, uintptr_t new_path){
     fs_inode_t parent;
     fs_dir_slot_t slot = {0};
     if(parent_inode<0 || read_dir_inode((uint32_t)parent_inode, &parent)<0 ||
-       find_name(&parent, name, NULL, &slot)!=0){ // 名称不可重复，slot保存空槽
+       find_name((uint32_t)parent_inode, &parent, name, NULL, &slot)!=0){ // 名称不可重复，slot保存空槽
         return -1;
     }
 
@@ -1297,7 +1505,7 @@ long do_ln(uintptr_t old_path, uintptr_t new_path){
         return -1;
     }
 
-    return commit_changes();
+    return commit_directory_changes();
 }
 
 long do_rm(uintptr_t user_path){
@@ -1317,7 +1525,7 @@ long do_rm(uintptr_t user_path){
     }
 
     fs_dir_slot_t slot;
-    int inode = find_name(&parent, name, &slot, NULL);
+    int inode = find_name((uint32_t)parent_inode, &parent, name, &slot, NULL);
     fs_inode_t file;
     if(inode<=0 || read_inode((uint32_t)inode, &file)<0 ||
        file.type!=FS_TYPE_FILE || file.links==0){
@@ -1345,7 +1553,7 @@ long do_rm(uintptr_t user_path){
         return -1;
     }
 
-    return commit_changes();
+    return commit_directory_changes();
 }
 
 static void print_file_info(const char *name, uint32_t inode, const fs_inode_t *node){
@@ -1426,5 +1634,135 @@ long do_ls(uintptr_t user_path, long detail){
         }
     }
 
+    return 0;
+}
+
+#define FS_VM_SIZE 128U
+
+static const char default_vm[] = "page_cache_policy = write back\nwrite_back_freq = 30\n";  
+// 处理/proc/sys/vm文件
+static int ensure_vm(void){
+    char proc[] = "/proc";
+    char sys[] = "/proc/sys";
+    if(resolve_dir(proc, FS_ROOT_INODE)<0 && make_dir(proc, FS_ROOT_INODE)<0){
+        return -1;
+    }
+    if(resolve_dir(sys, FS_ROOT_INODE)<0 && make_dir(sys, FS_ROOT_INODE)<0){
+        return -1;
+    }
+    char path[] = "/proc/sys/vm";
+    fs_inode_t node;
+    int inode = lookup_file(path, FS_ROOT_INODE, &node);
+    if(inode < 0){ // 新建vm文件
+        char new_path[] = "/proc/sys/vm";
+        if(create_file(new_path, FS_ROOT_INODE) < 0){
+            return -1;
+        }
+        // lookup_file() 会在缓冲区中切开路径，重查前恢复完整路径
+        strcpy(path, "/proc/sys/vm");
+        inode = lookup_file(path, FS_ROOT_INODE, &node);
+        if(inode < 0){
+            return -1;
+        }
+    }
+    if(node.size == 0){
+        memcpy(file_buffer, default_vm, sizeof(default_vm)-1);
+        return write_file_piece((uint32_t)inode, &node, 0, sizeof(default_vm)-1);
+    }
+    return 0;
+}
+
+// 读取vm文件，获取其中的配置字段
+static int read_vm(int *policy, uint32_t *seconds){
+    char path[] = "/proc/sys/vm";
+    fs_inode_t node;
+
+    if(lookup_file(path, FS_ROOT_INODE, &node)<0 || node.size==0 ||
+       node.size>FS_VM_SIZE || read_file_piece(&node, 0, (uint32_t)node.size)<0){
+        return -1;
+    }
+
+    file_buffer[node.size] = '\0';
+    const char *p = (const char *)file_buffer;
+    const char policy_key[] = "page_cache_policy = ";
+    const char freq_key[] = "write_back_freq = ";
+
+    if(strncmp(p, policy_key, sizeof(policy_key)-1) != 0){
+        return -1;
+    }
+    p += sizeof(policy_key)-1;
+
+    int parsed_policy;
+    if(strncmp(p, "write back", 10) == 0){
+        parsed_policy = FS_WRITE_BACK;
+        p += 10;
+    }else if(strncmp(p, "write through", 13) == 0){
+        parsed_policy = FS_WRITE_THROUGH;
+        p += 13;
+    }else{
+        return -1;
+    }
+
+    while(*p == ' '){
+        ++p;
+    }
+    if(*p!='\n' || strncmp(p+1, freq_key, sizeof(freq_key)-1)!=0){
+        return -1;
+    }
+    p += sizeof(freq_key);
+
+    uint64_t value = 0;
+    while(*p>='0' && *p<='9'){
+        value = value*10U+(uint32_t)(*p++-'0');
+        if(value > UINT32_MAX){
+            return -1;
+        }
+    }
+    while(*p==' ' || *p=='\t' || *p=='\r' || *p=='\n'){
+        ++p;
+    }
+    if(value==0 || *p!='\0'){
+        return -1;
+    }
+
+    *policy = parsed_policy;
+    *seconds = (uint32_t)value;
+    return 0;
+}
+
+// 根据vm文件设置cache
+static int finish_mount(void){
+    if(ensure_vm() < 0){
+        return -1;
+    }
+    int policy = FS_WRITE_BACK;
+    uint32_t seconds = 30;
+    if(read_vm(&policy, &seconds) < 0){
+        printk("fs: invalid /proc/sys/vm, using defaults\n");
+    }
+    page_cache_policy = policy;
+    write_back_freq = seconds;
+    cache_online = 1;
+    fs_ready = 1;
+    schedule_flush();
+    return 0;
+}
+
+// 应用/proc/sys/vm
+long do_vm_apply(void){
+    int policy;
+    uint32_t seconds;
+    if(!fs_ready || read_vm(&policy, &seconds)<0){
+        return -1;
+    }
+    // 从写回到写穿透，需要写回所有脏块再切换
+    if(page_cache_policy==FS_WRITE_BACK && policy==FS_WRITE_THROUGH &&
+       flush_cache(FS_CACHE_SLOTS)!=0){
+        return -1;
+    }
+
+    page_cache_policy = policy;
+    write_back_freq = seconds;
+    schedule_flush();
     return 0;
 }

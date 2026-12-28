@@ -39,4 +39,7 @@ long do_rm(uintptr_t user_path);
 long do_lseek(long fd, long offset, long whence);
 void fs_close_all(fs_fd_t files[FS_FD_COUNT]);
 
+void fs_timer(void);
+long do_vm_apply(void);
+
 #endif
