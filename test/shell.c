@@ -399,7 +399,7 @@ static void execute_command(char *line){
             return;
         }
         const char *path = count>path_index ? tokens[path_index] : NULL;
-        int result = detail ? sys_ls_long(path) : sys_ls(path);
+        int result = sys_ls(path, detail);
         if(result < 0){
             printf("ls failed.\n");
         }

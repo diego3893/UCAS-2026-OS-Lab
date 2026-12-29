@@ -289,8 +289,8 @@ int sys_rmdir(const char *path){
     return invoke_syscall(SYSCALL_RMDIR, (long)path, IGNORE, IGNORE, IGNORE, IGNORE);
 }
 
-int sys_ls(const char *path){
-    return invoke_syscall(SYSCALL_LS, (long)path, IGNORE, IGNORE, IGNORE, IGNORE);
+int sys_ls(const char *path, int detail){
+    return invoke_syscall(SYSCALL_LS, (long)path, detail, IGNORE, IGNORE, IGNORE);
 }
 
 int sys_touch(const char *path){
@@ -327,10 +327,6 @@ int sys_rm(const char *path){
 
 int sys_lseek(int fd, int offset, int whence){
     return invoke_syscall(SYSCALL_LSEEK, fd, offset, whence, IGNORE, IGNORE);
-}
-
-int sys_ls_long(const char *path){
-    return invoke_syscall(SYSCALL_LS, (long)path, 1, IGNORE, IGNORE, IGNORE);
 }
 
 int sys_vm_apply(void){

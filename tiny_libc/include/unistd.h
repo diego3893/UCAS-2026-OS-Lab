@@ -78,7 +78,7 @@ int sys_statfs(void);
 int sys_cd(const char *path);
 int sys_mkdir(const char *path);
 int sys_rmdir(const char *path);
-int sys_ls(const char *path);
+int sys_ls(const char *path, int detail);
 
 #define O_RDONLY 1
 #define O_WRONLY 2
@@ -98,7 +98,6 @@ void sys_close(int fd);
 int sys_ln(const char *old_path, const char *new_path);
 int sys_rm(const char *path);
 int sys_lseek(int fd, int offset, int whence);
-int sys_ls_long(const char *path);
 
 int sys_vm_apply(void);
 int sys_sync(void);

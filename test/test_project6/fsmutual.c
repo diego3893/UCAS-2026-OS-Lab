@@ -149,7 +149,7 @@ static int directory_paths(void){
 
     CHECK(sys_cd("../../..") == 0);
     CHECK(sys_rmdir("a") < 0);
-    CHECK(sys_ls("a/./b/c") == 0);
+    CHECK(sys_ls("a/./b/c", 0) == 0);
     CHECK(sys_cd("a/./b/c") == 0);
     CHECK(check_marker("marker", 'P') == 0);
     CHECK(sys_cd("..") == 0);
