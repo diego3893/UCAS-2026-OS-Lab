@@ -1568,7 +1568,7 @@ long do_rm(uintptr_t user_path){
 }
 
 static void print_file_info(const char *name, uint32_t inode, const fs_inode_t *node){
-    printk("inode:%u links:%u size:%lu name: %s\n", inode, node->links, (unsigned long)node->size, name);
+    printk("inode:%u links:%u size:%lu name:%s\n", inode, node->links, (unsigned long)node->size, name);
 }
 
 long do_ls(uintptr_t user_path, long detail){
